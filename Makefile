@@ -57,6 +57,12 @@ STATION_DEFINITIONS := STATION_SYSTEM_STEREO=1
 APP_CORE ?= stereo
 APP_PARAM ?= systems/stereo/sce_sys/param.json
 APP_SCE_SYS ?= systems/stereo/sce_sys
+else ifeq ($(SYSTEM),odin)
+# OdinStation (tools/new-station.py): the test core until its emulator is in (docs/STATION.md)
+STATION_DEFINITIONS := STATION_SYSTEM_ODIN=1
+APP_CORE ?= stub
+APP_PARAM ?= systems/odin/sce_sys/param.json
+APP_SCE_SYS ?= systems/odin/sce_sys
 # NEW-STATION: a new system's block goes here (tools/new-station.py writes it)
 else
 $(error SYSTEM must be saturn, pce, md, snes, vb, stereo or stub (or a system tools/new-station.py added))
