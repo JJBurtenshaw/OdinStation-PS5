@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 
+#include <filesystem>
+
+#include <miniz.h>
+
 #include "libretro.h"
 
 #include "odin/host/app/games.hpp"
@@ -436,6 +440,73 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 	info->timing.sample_rate = board ? board->sample_rate : Gaelco3d::SOUND_RATE;
 }
 
+/* Rolling Extreme's roe.ic17: Odin wants MAME's current dump (CRC 30f51686); older MAME sets hold an earlier dump
+ * (CRC a52bf5a1) with one bit wrong, which the game's own ROM check finds (Odin's INSTALL). The two CRCs differ by
+ * that one bit alone, and CRC-32 is linear, so it is found from them: byte 0x2EB439, bit 3 (the check's sum is 8 off,
+ * DC65 for DC6D). A set with the old dump is unpacked once into <saves>/odin-repaired/rollext/ with that bit put
+ * right, and the game is loaded from there. The repaired file's CRC is checked before it is used. */
+constexpr uint32_t ROE_IC17_OLD = 0xA52BF5A1, ROE_IC17_GOOD = 0x30F51686;
+constexpr size_t ROE_IC17_SIZE = 8u << 20, ROE_IC17_BYTE = 0x2EB439;
+constexpr uint8_t ROE_IC17_BIT = 1u << 3;
+
+/* The folder holding the repaired set, or empty when the set has no old dump (or it can't be repaired) */
+static std::string repair_rollext(const std::string &zip_path, const std::string &saves)
+{
+	mz_zip_archive zip{};
+	if (!mz_zip_reader_init_file(&zip, zip_path.c_str(), 0))
+		return {};
+	const mz_uint count = mz_zip_reader_get_num_files(&zip);
+	int old_dump = -1;
+	for (mz_uint i = 0; i < count; i++) {
+		mz_zip_archive_file_stat st;
+		if (mz_zip_reader_file_stat(&zip, i, &st) && st.m_uncomp_size == ROE_IC17_SIZE && st.m_crc32 == ROE_IC17_OLD)
+			old_dump = static_cast<int>(i);
+	}
+	if (old_dump < 0) {
+		mz_zip_reader_end(&zip);
+		return {};
+	}
+
+	const std::string root = (saves.empty() ? std::filesystem::path(zip_path).parent_path().string() : saves) +
+	                         "/odin-repaired";
+	const std::string folder = root + "/rollext";
+	std::error_code error;
+	std::filesystem::create_directories(folder, error);
+	bool ok = true;
+	for (mz_uint i = 0; i < count && ok; i++) {
+		mz_zip_archive_file_stat st;
+		if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory)
+			continue;
+		std::string name = st.m_filename;
+		name = name.substr(name.find_last_of('/') + 1);
+		const std::string out = folder + "/" + (static_cast<int>(i) == old_dump ? std::string("roe.ic17") : name);
+		if (std::filesystem::file_size(out, error) == st.m_uncomp_size && static_cast<int>(i) != old_dump)
+			continue; /* unpacked before */
+		if (static_cast<int>(i) != old_dump) {
+			ok = mz_zip_reader_extract_to_file(&zip, i, out.c_str(), 0);
+			continue;
+		}
+		std::vector<uint8_t> bytes(ROE_IC17_SIZE);
+		ok = mz_zip_reader_extract_to_mem(&zip, i, bytes.data(), bytes.size(), 0);
+		if (!ok)
+			break;
+		bytes[ROE_IC17_BYTE] ^= ROE_IC17_BIT;
+		if (mz_crc32(MZ_CRC32_INIT, bytes.data(), bytes.size()) != ROE_IC17_GOOD) {
+			say(RETRO_LOG_ERROR, "rollext: roe.ic17 couldn't be repaired");
+			ok = false;
+			break;
+		}
+		FILE *f = std::fopen(out.c_str(), "wb");
+		ok = f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+		if (f)
+			std::fclose(f);
+		if (ok)
+			say(RETRO_LOG_INFO, "rollext: the old dump of roe.ic17 (a52bf5a1) repaired, in %s", folder.c_str());
+	}
+	mz_zip_reader_end(&zip);
+	return ok ? root : std::string();
+}
+
 /* Odin's game list, odin-games.json: in the core's assets folder (the app's assets, where tools/build-odin.sh's copy
  * goes), else in the system (BIOS) folder, else beside the game */
 static std::string games_list(const std::string &game_folder)
@@ -479,7 +550,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 
-	odin::RomFiles files(folder_of(info->path), system);
+	std::string roms = folder_of(info->path);
+	if (name == "rollext")
+		if (const std::string repaired = repair_rollext(info->path, saves); !repaired.empty())
+			roms = repaired;
+	odin::RomFiles files(roms, system);
 	for (const odin::RomFiles::File &file : list.missing(files, name))
 		say(RETRO_LOG_ERROR, "%s is missing %s (from the set %s.zip)", name.c_str(), file.name.c_str(), file.set_of(name).c_str());
 	std::optional<Game> game = list.load_game(files, name);
