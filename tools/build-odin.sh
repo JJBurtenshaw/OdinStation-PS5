@@ -84,7 +84,7 @@ common=(-O3 -DNDEBUG -fPIC -ffunction-sections -fdata-sections -fomit-frame-poin
     -I"$odin/src" -I"$odin/src/miniz" -I"$odin/src/lzma" -I"$out/include" -I"$jansson" -I"$libretro_include")
 
 mkdir -p "$out/obj"
-stamp="$version $(printf '%s ' "${common[@]}" "${cxx[@]}" | sha256sum | cut -c1-16)"
+stamp="$version $( (printf '%s ' "${common[@]}" "${cxx[@]}"; cat "$root/cores/odin/ps5_exec_shim.h") | sha256sum | cut -c1-16)"
 if [[ ! -f $out/obj/.stamp || $(cat "$out/obj/.stamp") != "$stamp" ]]; then
     rm -rf "$out/obj"
     mkdir -p "$out/obj"
@@ -100,6 +100,10 @@ compile() {
         local extra=()
         [[ $src == */sh4_ops.cpp && -z ${ODIN_COMPILER:-} ]] &&
             extra=('-D__builtin_cpu_init()=((void)0)' '-D__builtin_cpu_supports(feature)=1')
+        # Odin's code generation (the TMS320C82's, Rolling Extreme) maps its code with execute, which the PS5 refuses:
+        # the platform layer's executable memory instead (cores/odin/ps5_exec_shim.h)
+        [[ $src == */machine/core/host_code.cpp && -z ${ODIN_COMPILER:-} ]] &&
+            extra=(-include "$root/cores/odin/ps5_exec_shim.h" -I"$PS5_PAYLOAD_SDK/target/include")
         "${cxx[@]}" "${common[@]}" "${extra[@]}" -std=c++20 -c "$src" -o "$obj"
     else
         # miniz takes its CRC-32 from Odin's zip_crc.cpp (Odin's CMakeLists.txt: USE_EXTERNAL_MZCRC)

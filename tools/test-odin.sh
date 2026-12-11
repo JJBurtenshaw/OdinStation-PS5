@@ -29,6 +29,7 @@ check() { # what the core must answer: its log line
 check nosuchgame "not in Odin's game list"
 check airtrix "isn't in OdinStation yet"
 check atvtrack "isn't in OdinStation yet"
+check rollext "missing"
 check radikalb "missing"
 check speedup "its files aren't all there"
 echo "all checks passed"

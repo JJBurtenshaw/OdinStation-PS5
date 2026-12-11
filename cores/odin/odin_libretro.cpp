@@ -1,14 +1,15 @@
 /*
- * OdinStation - Odin's Gaelco 3D board (Radikal Bikers, Speed Up, Surf Planet, Football Power) as a libretro core, so
+ * OdinStation - Odin's Gaelco 3D board (Radikal Bikers, Speed Up, Surf Planet, Football Power) and Gaelco's C82 board
+ * (Rolling Extreme) as a libretro core, so
  * the Station host (src/core/host.c) runs it as it runs every other app's emulator. tools/build-odin.sh builds it
  * with Odin's machine code into one archive and renames the retro_* functions odin_retro_*.
  *
  * Odin is by Reda Cherif-Touil (https://github.com/Tovarichtch/Odin, GPL-3.0-or-later), in third_party/odin. This
  * file only calls its board (machine/boards/gaelco3d), its game list (odin-games.json) and its ROM loader; the
- * desktop program's host (SDL, its menus, its OpenGL/Vulkan renderers) is left out. The board draws its own picture
- * on the CPU (Gaelco3d::picture, 576 x 432), as Odin does at 1x, so no GPU path is needed for these games.
+ * desktop program's host (SDL, its menus, its OpenGL/Vulkan renderers) is left out. Both boards draw their own picture
+ * on the CPU (576 x 432, 512 x 384), as Odin does at 1x, so no GPU path is needed for these games.
  *
- * Not yet: Hikaru, the PowerVR board (ATV Track, Smashing Drive) and Rolling Extreme; Football Power's ball kicks
+ * Not yet: Hikaru and the PowerVR board (ATV Track, Smashing Drive); Football Power's ball kicks
  * (Odin's BallKick); the cabinet link; force feedback; the EEPROM/NAND settings Odin keeps in kept.bin.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -27,13 +28,16 @@
 
 #include "odin/host/app/games.hpp"
 #include "odin/host/app/rom_files.hpp"
+#include "odin/host/audio/dac_stage.hpp"
 #include "odin/machine/boards/gaelco3d/gaelco3d.hpp"
+#include "odin/machine/boards/rollext/rollext.hpp"
 
 namespace {
 
 using odin::Game;
 using odin::GameControl;
 using odin::Gaelco3d;
+using odin::Rollext;
 using odin::PortSwitch;
 using odin::Role;
 
@@ -63,15 +67,64 @@ void say(enum retro_log_level level, const char *format, ...)
 	}
 }
 
-/* The pins every Gaelco 3D cabinet has (Odin's gaelco3d_play.cpp): coin, SERVICE and TEST, Speed Up's elsewhere */
-constexpr PortSwitch COIN_PIN{ 2, 0 }, SERVICE_PIN{ 2, 2 }, TEST_PIN{ 2, 3 };
-constexpr PortSwitch SPEEDUP_SERVICE_PIN{ 3, 8 }, SPEEDUP_TEST_PIN{ 3, 9 };
 constexpr unsigned COIN_FRAMES = 6; /* a coin pulse, as Odin's */
+
+/* A board of Odin's, as the core drives it: the same few calls whichever it is */
+struct Board {
+	virtual ~Board() = default;
+	virtual void reset() = 0;
+	virtual void run_frame() = 0;
+	virtual const std::vector<uint32_t> &picture() const = 0; /* RGBA bytes, R first */
+	virtual const std::vector<int16_t> &sound() const = 0;    /* left, right */
+	virtual bool save_state(const std::string &path) = 0;
+	virtual bool load_state(const std::string &path) = 0;
+	virtual void set_switches(const std::array<uint16_t, 4> &switches) = 0;
+	virtual void set_analog(const std::array<uint8_t, 4> &analog) = 0;
+	unsigned width = 0, height = 0;
+	double fps = 60, sample_rate = 44100;
+	/* The cabinet's own pins: the coin, SERVICE and TEST */
+	PortSwitch coin{}, service{}, test{};
+};
+
+/* Odin's gaelco3d_play.cpp: Radikal Bikers, Speed Up, Surf Planet, Football Power. Its picture is drawn on the CPU */
+struct Gaelco3dBoard final : Board {
+	explicit Gaelco3dBoard(const Game &game);
+	void reset() override { board->reset(); }
+	void run_frame() override { board->run_frame(); }
+	const std::vector<uint32_t> &picture() const override { return board->picture(); }
+	const std::vector<int16_t> &sound() const override { return board->sound(); }
+	bool save_state(const std::string &path) override { return board->save_state(path); }
+	bool load_state(const std::string &path) override { return board->load_state(path); }
+	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
+	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog(analog); }
+	std::unique_ptr<Gaelco3d> board;
+};
+
+/* Odin's rollext_play.cpp: Rolling Extreme. Its D3PLUS-4 is drawn on the CPU; its TMS320C82 runs through Odin's code
+ * generation. Its sound goes through the board's analog stages (DacStage), as Odin plays it */
+struct RollextBoard final : Board {
+	explicit RollextBoard(const Game &game);
+	void reset() override { board->reset(); }
+	void run_frame() override;
+	const std::vector<uint32_t> &picture() const override { return board->picture(); }
+	const std::vector<int16_t> &sound() const override { return front; }
+	bool save_state(const std::string &path) override { return board->save_state(path); }
+	bool load_state(const std::string &path) override { return board->load_state(path); }
+	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
+	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog({ analog[0], analog[1] }); }
+	std::unique_ptr<Rollext> board;
+	/* left and right through the board's front stages (rollext_play.cpp: 3.3 k, 56 k... about 8 kHz), into the
+	 * amplifiers' coupling */
+	static constexpr odin::DacStage::Parts FRONT{ 3300, 1e-9, 56e3, 330e-12, 56e3, 680e-12, 56e3, 100e-12 };
+	static constexpr double DAC_RATE = static_cast<double>(Rollext::SOUND_CLOCK_HZ) / Rollext::SOUND_DIVIDER;
+	static constexpr double COUPLING = 220e-9 * (2200.0 * 2200.0 / (2200.0 + 2200.0) + 60e3);
+	odin::DacStage left{ FRONT, DAC_RATE, FRONT.r_iv, COUPLING }, right{ FRONT, DAC_RATE, FRONT.r_iv, COUPLING };
+	std::vector<int16_t> front;
+};
 
 struct Running {
 	Game game;
-	std::unique_ptr<Gaelco3d> board;
-	bool speedup = false;
+	std::unique_ptr<Board> board;
 	unsigned coin = 0;
 	bool coin_was = false;
 	std::vector<uint32_t> frame; /* XRGB8888 */
@@ -81,7 +134,7 @@ struct Running {
 std::unique_ptr<Running> running;
 
 /* The board's ROMs from the game list's sections, as Odin's gaelco3d_play.cpp lays them out */
-Gaelco3d::Roms roms_of(const Game &game)
+Gaelco3d::Roms gaelco3d_roms(const Game &game)
 {
 	Gaelco3d::Roms roms;
 	const auto take = [&game](const std::string &section) {
@@ -116,6 +169,71 @@ Gaelco3d::Roms roms_of(const Game &game)
 	roms.speed_up = game.machine == "speedup";
 	roms.surf_planet = game.machine == "surfplnt";
 	return roms;
+}
+
+Gaelco3dBoard::Gaelco3dBoard(const Game &game) : board(std::make_unique<Gaelco3d>(gaelco3d_roms(game)))
+{
+	board->set_name(game.name);
+	board->reset();
+	board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x */
+	board->set_one_picture(true);
+	board->set_wide(0);
+	width = Gaelco3d::WIDTH;
+	height = Gaelco3d::HEIGHT;
+	fps = 1e9 * Gaelco3d::HALF_LINES_PER_SECOND / (Gaelco3d::HALF_LINES_PER_FIELD * 1e9); /* 59.98 */
+	sample_rate = Gaelco3d::SOUND_RATE;
+	/* the pins every Gaelco 3D cabinet has (Odin's gaelco3d_play.cpp), Speed Up's elsewhere */
+	const bool speedup = game.machine == "speedup";
+	coin = { 2, 0 };
+	service = speedup ? PortSwitch{ 3, 8 } : PortSwitch{ 2, 2 };
+	test = speedup ? PortSwitch{ 3, 9 } : PortSwitch{ 2, 3 };
+}
+
+Rollext::Roms rollext_roms(const Game &game)
+{
+	const auto take = [&game](const std::string &section) {
+		const std::span<const uint8_t> bytes = game.section(section);
+		return std::vector<uint8_t>(bytes.begin(), bytes.end());
+	};
+	Rollext::Roms roms;
+	roms.rom0 = take("rom0");
+	roms.flash = take("flash");
+	for (unsigned n = 0; n < roms.texture.size(); n++)
+		roms.texture[n] = take("texture" + std::to_string(n));
+	return roms;
+}
+
+RollextBoard::RollextBoard(const Game &game) : board(std::make_unique<Rollext>(rollext_roms(game)))
+{
+	board->set_name(game.name);
+	/* the cabinet's mode in its EEPROM (Odin's play_rollext): the standard (upright) cabinet's value, put back only
+	 * where another cabinet's was left */
+	for (const Game::Cabinet &model : game.cabinets)
+		if (model.eeprom_setting)
+			board->set_eeprom_setting(model.eeprom_setting->byte, model.eeprom_setting->standard,
+			                          model.eeprom_setting->value);
+	board->reset();
+	board->d3plus().set_gpu(false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x */
+	board->set_wide(0);
+	width = Rollext::WIDTH;
+	height = Rollext::HEIGHT;
+	fps = 1e9 / Rollext::FRAME_NANOSECONDS;
+	sample_rate = DAC_RATE;
+	/* the service panel (JP10): COIN, SERVICE and TEST (rollext_play.cpp) */
+	coin = { 3, 0 };
+	service = { 0, 1 };
+	test = { 0, 3 };
+}
+
+void RollextBoard::run_frame()
+{
+	board->run_frame();
+	const std::vector<int16_t> &in = board->sound();
+	front.resize(in.size());
+	for (size_t i = 0; i + 1 < in.size(); i += 2) {
+		front[i] = left(in[i]);
+		front[i + 1] = right(in[i + 1]);
+	}
 }
 
 /* The RetroPad button a control is pressed with: the gamepad input the game list names for it (SDL's names), else
@@ -230,13 +348,13 @@ void read_controls(Running &r)
 		r.coin = COIN_FRAMES;
 	r.coin_was = coin;
 	if (r.coin > 0) {
-		close(COIN_PIN);
+		close(r.board->coin);
 		r.coin--;
 	}
 	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_L3))
-		close(r.speedup ? SPEEDUP_TEST_PIN : TEST_PIN);
+		close(r.board->test);
 	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
-		close(r.speedup ? SPEEDUP_SERVICE_PIN : SERVICE_PIN);
+		close(r.board->service);
 	for (const GameControl &control : r.game.controls) {
 		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
 			close(*control.port);
@@ -310,11 +428,12 @@ RETRO_API void retro_get_system_info(struct retro_system_info *info)
 RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 {
 	std::memset(info, 0, sizeof(*info));
-	info->geometry.base_width = info->geometry.max_width = Gaelco3d::WIDTH;
-	info->geometry.base_height = info->geometry.max_height = Gaelco3d::HEIGHT;
+	const Board *board = running ? running->board.get() : nullptr;
+	info->geometry.base_width = info->geometry.max_width = board ? board->width : Gaelco3d::WIDTH;
+	info->geometry.base_height = info->geometry.max_height = board ? board->height : Gaelco3d::HEIGHT;
 	info->geometry.aspect_ratio = 4.0f / 3.0f;
-	info->timing.fps = 1e9 * Gaelco3d::HALF_LINES_PER_SECOND / (Gaelco3d::HALF_LINES_PER_FIELD * 1e9); /* 59.98 */
-	info->timing.sample_rate = Gaelco3d::SOUND_RATE;
+	info->timing.fps = board ? board->fps : 60.0;
+	info->timing.sample_rate = board ? board->sample_rate : Gaelco3d::SOUND_RATE;
 }
 
 /* Odin's game list, odin-games.json: in the core's assets folder (the app's assets, where tools/build-odin.sh's copy
@@ -354,7 +473,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 	const std::string machine = list.machine(name);
-	if (!odin::gaelco3d_machine(machine)) {
+	if (!odin::gaelco3d_machine(machine) && !odin::rollext_machine(machine)) {
 		say(RETRO_LOG_ERROR, "%s: %s", name.c_str(),
 		    machine.empty() ? "not in Odin's game list" : ("its board (" + machine + ") isn't in OdinStation yet").c_str());
 		return false;
@@ -377,14 +496,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
-	r->speedup = r->game.machine == "speedup";
-	r->board = std::make_unique<Gaelco3d>(roms_of(r->game));
-	r->board->set_name(r->game.name);
-	r->board->reset();
-	r->board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU */
-	r->board->set_one_picture(true);
-	r->board->set_wide(0);
-	r->frame.assign(Gaelco3d::WIDTH * Gaelco3d::HEIGHT, 0);
+	if (odin::rollext_machine(r->game.machine))
+		r->board = std::make_unique<RollextBoard>(r->game);
+	else
+		r->board = std::make_unique<Gaelco3dBoard>(r->game);
+	r->frame.assign(size_t{ r->board->width } * r->board->height, 0);
 	r->state_path = (saves.empty() ? folder_of(info->path) : saves) + "/" + name + ".odin-state.tmp";
 	running = std::move(r);
 	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
@@ -424,7 +540,7 @@ RETRO_API void retro_run(void)
 		const uint32_t p = picture[i];
 		r.frame[i] = (p & 0xFFu) << 16 | (p & 0xFF00u) | (p >> 16 & 0xFFu);
 	}
-	video_cb(r.frame.data(), Gaelco3d::WIDTH, Gaelco3d::HEIGHT, Gaelco3d::WIDTH * sizeof(uint32_t));
+	video_cb(r.frame.data(), r.board->width, r.board->height, r.board->width * sizeof(uint32_t));
 
 	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
 	if (audio_batch_cb && sound.size() >= 2)

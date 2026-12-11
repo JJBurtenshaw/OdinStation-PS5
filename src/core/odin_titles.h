@@ -1,6 +1,6 @@
 /*
  * OdinStation: the MAME sets it plays, by their zip's name (src/library.c lists these and no other file, so a whole
- * MAME folder can be the games folder), and the name each is shown under. The Gaelco 3D board's sets, as Odin's game
+ * MAME folder can be the games folder), and the name each is shown under. The Gaelco 3D and C82 boards' sets, as Odin's game
  * list (third_party/odin/odin-games.json) names them; a board joins here when cores/odin/odin_libretro.cpp runs it.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -42,6 +42,8 @@ static inline const OdinTitle *odin_title_of(const char *path)
         {"surfplnt20", "Surf Planet (version 2.0)"},
         {"surfplnt12", "Surf Planet (version 1.2)"},
         {"surfplnt10", "Surf Planet (version 1.0)"},
+        /* Gaelco C82 */
+        {"rollext", "Rolling Extreme"},
     };
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;

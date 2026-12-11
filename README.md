@@ -2,8 +2,8 @@
 
 # OdinStation-PS5
 
-> **Work in progress.** The Gaelco 3D games start and run at full speed on a PS5 (Radikal Bikers and Speed Up tried);
-> the other boards aren't in yet.
+> **Work in progress.** The Gaelco 3D games run at full speed on a PS5 (Radikal Bikers, Speed Up and Surf Planet tried);
+> Rolling Extreme is in, untried; the GPU boards aren't in yet.
 
 **Odin's arcade emulation for jailbroken PS5**, by JJBurtenshaw. It runs
 [Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil (the SEGA Hikaru and Gaelco 3D arcade emulator)
@@ -13,8 +13,8 @@ inside the Station interface that YmirStation, TurboStation, MegaStation and Cyc
 
 | Board | Games | State |
 |---|---|---|
-| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up). Ball kicks, link and force feedback not in yet. |
-| Gaelco C82 | Rolling Extreme | Not started. Its 3D chip is drawn on the CPU, so it should go the same way as the Gaelco 3D board. |
+| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up, Surf Planet). Ball kicks, link and force feedback not in yet. |
+| Gaelco C82 | Rolling Extreme | In the core, not yet tried on a PS5. Its TMS320C82 runs through Odin's x86-64 code generation, given the PS5's executable memory (`cores/odin/ps5_exec_shim.h`). |
 | Gaelco PowerVR | ATV Track, Smashing Drive, Gaelco Football | Not started. Its 3D is drawn on the GPU. |
 | SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Not started. Its 3D is drawn on the GPU, and two SH-4s at 200 MHz need Odin's x86-64 code generation. |
 
@@ -71,8 +71,9 @@ Title ID: PPSA98649. Data folder: `/data/OdinStation`.
    pad mapping of each cabinet.
 2. **The rest of the Gaelco 3D cabinet**: Football Power's ball kicks (Odin's `BallKick`), the operator settings
    Odin keeps in `kept.bin`, and force feedback for Speed Up.
-3. **Rolling Extreme** (Gaelco C82): its D3PLUS-4 is drawn on the CPU too, but its TMS320C82 runs through Odin's
-   x86-64 code generation, which has to be tried under the PS5's executable memory.
+3. **Rolling Extreme** (Gaelco C82): try it on the PS5 (its speed rests on Odin's code generation working there).
+   It learns its handlebar's travel at each start: turn the left stick to both ends once. Its cabinet link and
+   handlebar motor aren't in yet.
 4. **The GPU boards** (PowerVR, then Hikaru): Odin's Vulkan renderer on the Station's `VK_KHR_display` presenter, as
    Supermodel-PS5 did for Model 3. Hikaru also has to keep up with two SH-4s at 200 MHz on Zen 2.
 
