@@ -4,8 +4,8 @@
 
 # OdinStation-PS5
 
-> **Work in progress: not playable yet.** The app builds and packages for the PS5, but no game has been run on a
-> console. Don't expect anything from it beyond the shelf.
+> **Work in progress.** The Gaelco 3D games start and run at full speed on a PS5 (Radikal Bikers and Speed Up tried);
+> the other boards aren't in yet.
 
 **Odin's arcade emulation for jailbroken PS5**, by JJBurtenshaw. It runs
 [Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil (the SEGA Hikaru and Gaelco 3D arcade emulator)
@@ -15,7 +15,7 @@ inside the Station interface that YmirStation, TurboStation, MegaStation and Cyc
 
 | Board | Games | State |
 |---|---|---|
-| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | The core is written and builds for the PS5. It hasn't been tried with a game yet. |
+| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up). Ball kicks, link and force feedback not in yet. |
 | Gaelco C82 | Rolling Extreme | Not started. Its 3D chip is drawn on the CPU, so it should go the same way as the Gaelco 3D board. |
 | Gaelco PowerVR | ATV Track, Smashing Drive, Gaelco Football | Not started. Its 3D is drawn on the GPU. |
 | SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Not started. Its 3D is drawn on the GPU, and two SH-4s at 200 MHz need Odin's x86-64 code generation. |
@@ -69,8 +69,8 @@ Title ID: PPSA98649. Data folder: `/data/OdinStation`.
 
 ## Next steps
 
-1. **Run a Gaelco 3D game** on a PC (`tools/test-odin.sh`) and then on the PS5. Check its speed (the TMS320C31 and
-   the 68020 are interpreted), its picture, sound and save states.
+1. **Finish checking the Gaelco 3D games** on the PS5: Surf Planet and Football Power, sound, save states, and the
+   pad mapping of each cabinet.
 2. **The rest of the Gaelco 3D cabinet**: Football Power's ball kicks (Odin's `BallKick`), the operator settings
    Odin keeps in `kept.bin`, and force feedback for Speed Up.
 3. **Rolling Extreme** (Gaelco C82): its D3PLUS-4 is drawn on the CPU too, but its TMS320C82 runs through Odin's
