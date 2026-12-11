@@ -1,0 +1,125 @@
+YmirStation: building mainline Ymir's core for the PS5 (applied by tools/build-ymir.sh to a copy of the checkout).
+The PS5 has no iconv, names threads with pthread_set_name_np, and has one CPU, so xxHash needs no dispatch.
+SPDX-License-Identifier: GPL-3.0-or-later
+
+--- a/libs/ymir-core/CMakeLists.txt
++++ b/libs/ymir-core/CMakeLists.txt
+@@ -552,7 +552,7 @@
+     target_link_libraries(ymir-core PUBLIC
+         Iconv::Iconv
+     )
+-elseif (UNIX) # Linux and FreeBSD
++elseif (UNIX AND NOT PS5) # Linux and FreeBSD (the PS5 has no iconv: util/string.cpp converts by itself)
+     find_package(Iconv REQUIRED)
+     target_link_libraries(ymir-core PUBLIC
+         Iconv::Iconv
+--- a/libs/ymir-core/src/ymir/util/string.cpp
++++ b/libs/ymir-core/src/ymir/util/string.cpp
+@@ -11,6 +11,8 @@
+         #define NOMINMAX
+     #endif
+     #include <stringapiset.h>
++#elif defined(__PROSPERO__)
++    #include <cstdint> // the PS5 has no iconv: UTF-8 is converted here
+ #else
+     #include <cassert>
+     #include <iconv.h>
+@@ -105,6 +107,29 @@
+     MultiByteToWideChar(CP_UTF8, 0, &str[0], (int)str.size(), &wstr[0], size);
+     return wstr;
+ 
++#elif defined(__PROSPERO__)
++    // PS5 (no iconv): UTF-8 decoded here; wchar_t holds a whole code point. Malformed input gives an empty string.
++    std::wstring out;
++    out.reserve(str.size());
++    for (size_t i = 0; i < str.size();) {
++        const auto lead = static_cast<unsigned char>(str[i]);
++        const size_t len = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 0;
++        if (len == 0 || len > str.size() - i) {
++            return {};
++        }
++        uint32_t cp = len == 1 ? lead : lead & (0x7Fu >> len);
++        for (size_t k = 1; k < len; ++k) {
++            const auto next = static_cast<unsigned char>(str[i + k]);
++            if ((next & 0xC0) != 0x80) {
++                return {};
++            }
++            cp = (cp << 6) | (next & 0x3Fu);
++        }
++        out.push_back(static_cast<wchar_t>(cp));
++        i += len;
++    }
++    return out;
++
+ #else
+     // Linux/macOS/FreeBSD implementation
+ 
+@@ -153,6 +178,32 @@
+     WideCharToMultiByte(CP_UTF8, 0, &wstr[0], (int)wstr.size(), &str[0], size, nullptr, nullptr);
+     return str;
+ 
++#elif defined(__PROSPERO__)
++    // PS5 (no iconv): UTF-8 encoded here. A value that is not a code point gives an empty string.
++    std::string out;
++    out.reserve(wstr.size());
++    for (const wchar_t wc : wstr) {
++        const auto cp = static_cast<uint32_t>(wc);
++        if (cp < 0x80) {
++            out.push_back(static_cast<char>(cp));
++        } else if (cp < 0x800) {
++            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
++            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
++        } else if (cp < 0x10000) {
++            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
++            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
++            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
++        } else if (cp < 0x110000) {
++            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
++            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
++            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
++            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
++        } else {
++            return {};
++        }
++    }
++    return out;
++
+ #else
+     // Linux/macOS/FreeBSD implementation
+ 
+--- a/libs/ymir-core/src/ymir/util/thread_name.cpp
++++ b/libs/ymir-core/src/ymir/util/thread_name.cpp
+@@ -40,6 +40,11 @@
+ 
+     #include <pthread.h>
+ 
++#elif defined(__PROSPERO__)
++
++    #include <pthread.h>
++    #include <pthread_np.h> // the PS5 names threads with pthread_set_name_np
++
+ #elif defined(__FreeBSD__)
+ 
+     #include <pthread.h>
+@@ -71,6 +76,10 @@
+ 
+     pthread_setname_np(pthread_self(), threadName);
+ 
++#elif defined(__PROSPERO__)
++
++    pthread_set_name_np(pthread_self(), threadName);
++
+ #elif defined(__FreeBSD__)
+ 
+     pthread_setname_np(pthread_self(), threadName);
+--- a/vendor/xxHash/CMakeLists.txt
++++ b/vendor/xxHash/CMakeLists.txt
+@@ -4,7 +4,7 @@
+ 	xxHash/xxh3.h
+ )
+ 
+-if ("x86_64" IN_LIST ARCHITECTURES)
++if ("x86_64" IN_LIST ARCHITECTURES AND NOT PS5) # the PS5: one CPU (Zen 2), built for it
+     set(XXHSUM_DISPATCH ON)
+ 	# Apple is the only target that supports fat binaries
+ 	if (APPLE)

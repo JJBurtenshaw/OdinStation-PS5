@@ -1,0 +1,54 @@
+YmirStation-PS5 by JJBurtenshaw - Sega Saturn emulation for PS5
+GNU General Public License v3 or later.
+
+YmirStation is Ymir, the Sega Saturn emulator by StrikerX3, with the interface of SwanStationPS5 (by AngelXex,
+https://github.com/darkxex/SwanStationPS5), changed for the Saturn. How Ymir is run on the PS5 (the BIOS, discs,
+cartridges, controllers, save states and the Saturn's settings file) follows YmirPS5, Wamphyre's PS5 port of Ymir
+(https://github.com/Wamphyre/YmirPS5), and YmirStation reads YmirPS5's games, BIOS and settings folders.
+SwanStationPS5's licence: LICENSE-SwanStationPS5.txt (GPL v3 or later).
+
+YmirStation contains, built into eboot.bin:
+
+Ymir (Sega Saturn emulator, by StrikerX3), mainline, with YmirStation's few PS5 changes (tools/ymir-mainline-ps5.patch)
+  and fixes to its emulation (tools/ymir-mainline-fixes.patch: the CD track lookup fix is YmirPS5's), with the
+  mainline commits in tools/ymir-mainline-reverts.txt undone
+  GNU GPL v3 - LICENSE-Ymir.txt
+  https://github.com/ymir-emu/Ymir
+  with: fmt (MIT), mio (MIT), moodycamel::ConcurrentQueue (Simplified BSD / Boost), xxHash (BSD-2-Clause),
+  libchdr (BSD-3-Clause, with zlib, LZMA SDK (public domain), zstd (BSD)), cereal (BSD-3-Clause)
+
+RADV, Mesa's Vulkan driver for AMD GPUs (PS5 port by Mihawk-99)
+  MIT License
+  https://gitlab.freedesktop.org/mesa/mesa
+
+libnfs (NFS client, games on NFS servers)
+  LGPL-2.1-or-later (protocol files BSD-2-Clause), used under GPL-3.0: the sources are in third_party/libnfs
+  https://github.com/sahlberg/libnfs - console configuration and fixes from
+  https://github.com/tutifrutas/SwanStationPS5 (from PS5SX2, https://github.com/Swordpdf/PS5SX2)
+
+rcheevos (RetroAchievements)
+  MIT License - LICENSE-rcheevos.txt
+  https://github.com/RetroAchievements/rcheevos
+
+SDL 2 - zlib License - https://www.libsdl.org
+Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
+  Roboto, Noto Sans JP, IBM Plex Mono; Tabler Icons - MIT License
+YmirStation's logo (sce_sys/icon0.png, systems/saturn/art/ymirstation-logo.png): made with Recraft (AI image generation)
+YmirStation's home screen background (sce_sys/launch-background-source.png, pic0.dds, pic1.dds): made with ChatGPT
+  (AI image generation)
+3D case model: "Hypnagogia Boundless Dreams Jewel Case" by sodaraptor, CC BY 4.0
+  (https://sketchfab.com/3d-models/hypnagogia-boundless-dreams-jewel-case-20e4780167b6441fb364060c79870378),
+  its printing replaced with YmirStation's own placeholder art
+dlmalloc (Doug Lea) - public domain (CC0)
+miniz - MIT License - https://github.com/richgel999/miniz
+QR Code generator (Nayuki) - MIT License - https://github.com/nayuki/QR-Code-generator
+stb_image, stb_truetype (Sean Barrett) - public domain / MIT
+Lapy helper - MIT License - Lapy-MIT.txt
+libcurl, OpenSSL, libpsl, zstd, libsamplerate (PacBrew packages) - each under its own permissive licence
+
+Downloaded on the console at run time, not included:
+  the Saturn game list - Redump's, from libretro-database (https://github.com/libretro/libretro-database)
+  covers, title screens and gameplay pictures - libretro-thumbnails (https://github.com/libretro-thumbnails)
+  game artwork borders - The Bezel Project (https://github.com/thebezelproject)
+
+No BIOS, game, key or copyrighted data is included.

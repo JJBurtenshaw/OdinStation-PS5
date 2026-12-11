@@ -1,0 +1,111 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] A fatal error while a game runs stops the game, not the frontend
+
+BlastEm's fatal_error() is exit() unless the library has somewhere to unwind
+to, and only retro_load_game() gave it one: an error while the game ran (an
+SH2 on an unimplemented instruction, say) took the frontend down with it.
+retro_run() now gives it somewhere too. The game stops there for good, as its
+machine is in no state to go on, and the frontend is told with an on-screen
+message, "ERROR: The game stopped: " and the error. From then on retro_run()
+does nothing, retro_reset() is ignored, and states are refused until the next
+game is loaded.
+
+---
+--- a/libblastem.c
++++ b/libblastem.c
+@@ -681,6 +681,10 @@
+ //on screen if the load fails.
+ static retro_log_printf_t retro_log;
+ static char last_warning[256];
++//A fatal error while the game runs - an SH2 on an unimplemented instruction, say - used to be exit(), and the frontend
++//vanished with it. It unwinds to retro_run() instead: the game stops there for good (its machine is in no state to go
++//on), the frontend is told, and from then on retro_run() does nothing and states are refused.
++static uint8_t run_stopped;
+ static void lib_log_handler(log_level level, char *message)
+ {
+ 	if (level < WARN) {
+@@ -868,6 +872,9 @@
+ /* Resets the current game. */
+ RETRO_API void retro_reset(void)
+ {
++	if (run_stopped) {
++		return;
++	}
+ 	current_system->soft_reset(current_system);
+ }
+ 
+@@ -892,8 +899,21 @@
+ static void bram_setup(void);
+ static void bram_save_if_changed(uint8_t now);
+ static void bram_close(void);
++static jmp_buf fatal_recover;
++static uint8_t fatal_recover_valid;
+ RETRO_API void retro_run(void)
+ {
++	if (run_stopped) {
++		return;
++	}
++	if (setjmp(fatal_recover)) {
++		run_stopped = 1;
++		static char text[300];
++		snprintf(text, sizeof(text), "ERROR: The game stopped: %s", last_warning[0] ? last_warning : "an emulation error");
++		struct retro_message msg = {.msg = text, .frames = 600};
++		retro_environment(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
++		return;
++	}
+ 	bool options_updated = false;
+ 	if (retro_environment(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &options_updated) && options_updated) {
+ 		apply_core_options();
+@@ -914,6 +934,7 @@
+ 	//once per frame, before the machine that will read it runs
+ 	poll_input();
+ 	frame_presented = 0;
++	fatal_recover_valid = 1;
+ 	if (started) {
+ 		current_system->resume_context(current_system);
+ 	} else {
+@@ -927,6 +948,7 @@
+ 	if (!frame_presented) {
+ 		present_framebuffer(render_get_active_framebuffer(), LINEBUF_SIZE);
+ 	}
++	fatal_recover_valid = 0;
+ 	flush_audio();
+ 	sram_view_export();
+ 	bram_save_if_changed(0);
+@@ -957,6 +979,9 @@
+  * retro_serialize_size(), it should return false, true otherwise. */
+ RETRO_API bool retro_serialize(void *data, size_t size)
+ {
++	if (run_stopped) {
++		return 0;
++	}
+ 	size_t *buffer = data;
+ 	uint8_t *tmp = current_system->serialize(current_system, buffer);
+ 	//the length itself goes in front of the state, so it has to fit as well
+@@ -972,6 +997,9 @@
+ 
+ RETRO_API bool retro_unserialize(const void *data, size_t size)
+ {
++	if (run_stopped) {
++		return 0;
++	}
+ 	const size_t *buffer = data;
+ 	current_system->deserialize(current_system, (uint8_t *)(buffer + 1), *buffer);
+ 	return 1;
+@@ -1051,8 +1079,6 @@
+ //in progress unwinds to retro_load_game(), which reports the failure the way a
+ //frontend expects. Anything allocated by the half-built system is lost, which
+ //beats taking the process with it.
+-static jmp_buf fatal_recover;
+-static uint8_t fatal_recover_valid;
+ void lib_fatal_error(void)
+ {
+ 	if (fatal_recover_valid) {
+@@ -1240,6 +1266,7 @@
+ 	//the next system loaded has never run, so retro_run() must start it rather
+ 	//than resume it; resuming would enter the recompiler at a NULL resume_pc
+ 	started = 0;
++	run_stopped = 0;
+ }
+ 
+ //Cartridge SRAM as the frontend sees it, laid out the way Genesis Plus GX lays

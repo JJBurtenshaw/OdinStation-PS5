@@ -1,0 +1,24 @@
+--- a/bsnes/sfc/ppu/ppu.cpp
++++ b/bsnes/sfc/ppu/ppu.cpp
+@@ -207,7 +207,8 @@
+       }
+     }
+   }
+-  if(auto device = controllerPort2.device) device->draw(output, pitch * sizeof(uint16), width, height);
++  //CycleStation: no light gun crosshair drawn into the picture: the app draws its own, in the style chosen
++  //if(auto device = controllerPort2.device) device->draw(output, pitch * sizeof(uint16), width, height);
+   platform->videoFrame(output, pitch * sizeof(uint16), width, height, /* scale = */ 1);
+ }
+ 
+--- a/bsnes/sfc/ppu-fast/ppu.cpp
++++ b/bsnes/sfc/ppu-fast/ppu.cpp
+@@ -161,7 +161,8 @@
+       }
+     }
+ 
+-    if(auto device = controllerPort2.device) device->draw(output, pitch * sizeof(uint16), width, height);
++    //CycleStation: no light gun crosshair drawn into the picture: the app draws its own, in the style chosen
++    //if(auto device = controllerPort2.device) device->draw(output, pitch * sizeof(uint16), width, height);
+     platform->videoFrame(output, pitch * sizeof(uint16), width, height, hd() ? hdScale() : 1);
+ 
+     frame.pitch  = pitch;

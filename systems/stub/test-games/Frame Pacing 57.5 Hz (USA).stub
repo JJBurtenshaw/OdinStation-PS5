@@ -1,0 +1,3 @@
+Frame Pacing 57.5 Hz (USA)
+fps=57.5
+A StubStation pacing test: an odd rate: smooth only with VRR. The white bar should sweep without a stutter and one green box light at a time.

@@ -1,0 +1,24 @@
+YmirStation: fixes to mainline Ymir's emulation, applied by tools/build-ymir.sh to its copy of the checkout (each one
+skipped when mainline already has it).
+
+TOC::GetTrackInfoForFAD found no track for the last sector of each track (a track's endFrameAddress is its last
+sector, and upper_bound passed over it), so the CD block's seeks and plays to such a sector failed. The fix is
+YmirPS5's (Wamphyre, https://github.com/Wamphyre/YmirPS5), found comparing its copy of the core with mainline's.
+SPDX-License-Identifier: GPL-3.0-or-later
+
+--- a/libs/ymir-core/src/ymir/media/cd_defs.cpp
++++ b/libs/ymir-core/src/ymir/media/cd_defs.cpp
+@@ -119,10 +119,9 @@ const TrackInfo *TOC::GetTrackInfoForFAD(uint32 frameAddress) const {
+     const auto begin = m_trackInfos.cbegin();
+     const auto first = begin + m_firstTrackIndex;
+     const auto last = begin + m_lastTrackIndex + 1;
+-    const auto pos =
+-        std::upper_bound(first, last, frameAddress, [](uint32 lhsFrameAddress, const TrackInfo &rhsInfo) -> bool {
+-            return lhsFrameAddress < rhsInfo.endFrameAddress;
+-        });
++    const auto pos = std::lower_bound(first, last, frameAddress, [](const TrackInfo &track, uint32 address) {
++        return track.endFrameAddress < address;
++    });
+     if (pos != last && frameAddress >= pos->startFrameAddress) {
+         return &*pos;
+     }

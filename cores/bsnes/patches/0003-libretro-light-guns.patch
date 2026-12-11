@@ -1,0 +1,46 @@
+--- a/bsnes/target-libretro/program.cpp
++++ b/bsnes/target-libretro/program.cpp
+@@ -404,8 +404,41 @@
+ 			libretro_id = joypad_mapping[input % 12];
+ 			break;
+ 
+-		// TODO: SuperScope/Justifiers.
+-		// Do we care? The v94 port hasn't hooked them up. :)
++		// CycleStation: the light guns. The Super Scope (in port 2) and the Justifier: the libretro light gun's point
++		// on the screen, in the PPU's pixels (cores/bsnes/patches/0004 has them take it as it is); off the screen,
++		// past its left edge (the shot a reload takes). The second Justifier (4..7) isn't hooked up.
++		case SuperFamicom::ID::Device::SuperScope:
++		case SuperFamicom::ID::Device::Justifier:
++		{
++			const bool scope = device == SuperFamicom::ID::Device::SuperScope;
++			if (!scope && input >= 4) // the second Justifier, not plugged in: off the screen, its buttons up
++				return input == 4 || input == 5 ? -16 : 0;
++			if (input == 0 || input == 1)
++			{
++				if (input_state(libretro_port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN))
++					return -16;
++				if (input == 0)
++					return (input_state(libretro_port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X) + 32768) * 256 / 65536;
++				return (input_state(libretro_port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y) + 32768) * 224 / 65536;
++			}
++			static const unsigned scope_mapping[] = {0, 0,
++				RETRO_DEVICE_ID_LIGHTGUN_TRIGGER, // Trigger
++				RETRO_DEVICE_ID_LIGHTGUN_AUX_A,   // Cursor
++				RETRO_DEVICE_ID_LIGHTGUN_AUX_B,   // Turbo
++				RETRO_DEVICE_ID_LIGHTGUN_START,   // Pause
++			};
++			static const unsigned justifier_mapping[] = {0, 0,
++				RETRO_DEVICE_ID_LIGHTGUN_TRIGGER, // Trigger
++				RETRO_DEVICE_ID_LIGHTGUN_START,   // Start
++			};
++			if (input >= (scope ? 6u : 4u))
++				return 0;
++			if (!scope && input == 2) // the trigger, or a reload: the gun's reload aims off the screen and shoots there
++				return input_state(libretro_port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) || input_state(libretro_port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD);
++			libretro_device = RETRO_DEVICE_LIGHTGUN;
++			libretro_id = scope ? scope_mapping[input] : justifier_mapping[input];
++			break;
++		}
+ 
+ 		default:
+ 			return 0;

@@ -1,0 +1,8 @@
+# CycleStation's own details, read by tools/make-station-art.py and tools/make-ymirstation-case-textures.py --system snes
+name=CycleStation
+title_id=PPSA98646
+label=SNES
+credit1=CycleStation-PS5 by JJBurtenshaw
+credit2=bsnes by Near - interface by AngelXex
+accent=#8a6cd8
+logo=cyclestation-logo.png

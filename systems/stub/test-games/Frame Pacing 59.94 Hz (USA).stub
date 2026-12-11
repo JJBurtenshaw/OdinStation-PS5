@@ -1,0 +1,3 @@
+Frame Pacing 59.94 Hz (USA)
+fps=59.94
+A StubStation pacing test: NTSC's 59.94. The white bar should sweep without a stutter and one green box light at a time.

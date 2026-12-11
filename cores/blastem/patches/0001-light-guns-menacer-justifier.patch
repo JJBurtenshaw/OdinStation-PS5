@@ -1,0 +1,472 @@
+--- a/genesis.c
++++ b/genesis.c
+@@ -390,6 +390,11 @@
+ 				uint32_t next_eint = next_eint_port0 < next_eint_port1
+ 					? (next_eint_port0 < next_eint_port2 ? next_eint_port0 : next_eint_port2)
+ 					: (next_eint_port1 < next_eint_port2 ? next_eint_port1 : next_eint_port2);
++				//MegaStation: a light gun's, raised by the VDP on the gun's line
++				uint32_t next_gun_eint = vdp_next_eint(v_context);
++				if (next_gun_eint < next_eint) {
++					next_eint = next_gun_eint;
++				}
+ 				if (next_eint != CYCLE_NEVER) {
+ 					next_eint = next_eint < context->cycles ? context->cycles : next_eint;
+ 					if (next_eint < context->int_cycle) {
+@@ -999,7 +1004,12 @@
+ 		vdp_context * v_context = gen->vdp;
+ 		//printf("acknowledging %d @ %d:%d, vcounter: %d, hslot: %d\n", context->int_ack, context->cycles, v_context->cycles, v_context->vcounter, v_context->hslot);
+ 		vdp_run_context(v_context, context->cycles);
+-		vdp_int_ack(v_context);
++		if (context->int_num == 2) {
++			//MegaStation: a light gun's external interrupt
++			v_context->eint_pending = 0;
++		} else {
++			vdp_int_ack(v_context);
++		}
+ 	}
+ 
+ 	//the Genesis responds to these exclusively with !VPA which means its a slow
+@@ -2605,6 +2615,7 @@
+ {
+ 	genesis_context *gen = (genesis_context *)system;
+ 	if (gen->header.type == SYSTEM_GENESIS) {
++		io_set_gun_vdp(gen->vdp); //MegaStation: the light guns' VDP
+ 		setup_io_devices(config, &system->info, &gen->io);
+ 	}
+ 	set_audio_config(gen);
+@@ -2986,6 +2997,7 @@
+ 	gen->cart = rom;
+ 	gen->lock_on = lock_on;
+ 
++	io_set_gun_vdp(gen->vdp); //MegaStation: the light guns' VDP
+ 	setup_io_devices(config, &info, &gen->io);
+ 	gen->header.has_keyboard = io_has_keyboard(&gen->io);
+ 	gen->mapper_type = info.mapper_type;
+@@ -3275,6 +3287,7 @@
+ 	cd->m68k->opts->address_log = (system_opts & OPT_ADDRESS_LOG) ? fopen("address_sub.log", "w") : NULL;
+ 	gen->version_reg &= ~NO_DISK;
+ 	cd->genesis = gen;
++	io_set_gun_vdp(gen->vdp); //MegaStation: the light guns' VDP
+ 	setup_io_devices(config, &info, &gen->io);
+ 
+ 	set_audio_config(gen);
+--- a/io.c
++++ b/io.c
+@@ -21,6 +21,8 @@
+ #include "render.h"
+ #include "util.h"
+ #include "bindings.h"
++#include "vdp.h"
++#include <ctype.h>
+ 
+ #define CYCLE_NEVER 0xFFFFFFFF
+ #define MIN_POLL_INTERVAL 6840
+@@ -300,6 +302,17 @@
+ 			port->device.mouse.ready_cycle = CYCLE_NEVER;
+ 			port->device.mouse.tr_counter = 0;
+ 		}
++	} else if(startswith(device_type, "menacer") || startswith(device_type, "justifier")) {
++		//MegaStation: a light gun, aimed by io_port_gun; offsets from setup_io_devices
++		uint8_t type = startswith(device_type, "menacer") ? IO_MENACER : IO_JUSTIFIER;
++		if (port->device_type != type) {
++			port->device_type = type;
++			port->device.gun.x = port->device.gun.y = -1;
++			port->device.gun.buttons = 0;
++			port->device.gun.wide = 1;
++			port->device.gun.x_offset = type == IO_MENACER ? 64 : 0;
++			port->device.gun.y_offset = 0;
++		}
+ 	} else if(!strcmp(device_type, "saturn keyboard")) {
+ 		if (port->device_type != IO_SATURN_KEYBOARD) {
+ 			port->device_type = IO_SATURN_KEYBOARD;
+@@ -379,6 +392,98 @@
+ 	unlink(sockfile_name);
+ }
+ 
++//MegaStation: the Menacer and the Justifier. A light gun pulls TH low when the beam passes where it's aimed: the VDP
++//then latches its H/V counter and raises an external interrupt if the game asked for them (vdp.c, gun_line). Its
++//buttons are read from the port. As in Genesis Plus GX (core/input_hw/lightgun.c), whose per-game offsets these are.
++static vdp_context *gun_vdp;
++
++void io_set_gun_vdp(vdp_context *vdp)
++{
++	gun_vdp = vdp;
++}
++
++static uint8_t name_has(const char *name, const char *what)
++{
++	size_t len = strlen(what);
++	for (; name && strlen(name) >= len; name++)
++	{
++		size_t i = 0;
++		while (i < len && toupper((unsigned char)name[i]) == what[i])
++		{
++			i++;
++		}
++		if (i == len) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static void gun_offsets(io_port *port, const char *name)
++{
++	static const struct { const char *name; uint16_t x; int16_t y; } games[] = {
++		{"MENACER", 82, 0},
++		{"T2 ; THE ARCADE GAME", 133, -8},
++		{"T2 THE ARCADE GAME", 133, -8},
++		{"BODY COUNT", 68, -24},
++		{"CORPSE KILLER", 64, -8},
++		{"CRIME PATROL", 61, 0},
++		{"MAD DOG II", 70, 18},
++		{"MAD DOG MCCREE", 49, 0},
++		{"JOHNNY ROCK", 60, 30},
++		{"GUN FIGHTERS", 24, 0},
++	};
++	port->device.gun.x_offset = port->device_type == IO_MENACER ? 64 : 0;
++	port->device.gun.y_offset = 0;
++	for (size_t i = 0; name && i < sizeof(games) / sizeof(games[0]); i++)
++	{
++		if (name_has(name, games[i].name)) {
++			port->device.gun.x_offset = games[i].x;
++			port->device.gun.y_offset = games[i].y;
++			break;
++		}
++	}
++}
++
++//where the VDP is to see the gun: only with TH's interrupt on (the port's control bit 7), and for the Justifiers only
++//while TH is held low, and for the first of the two (TR low; the second one isn't there)
++static void gun_arm(io_port *port)
++{
++	if (!gun_vdp || (port->device_type != IO_MENACER && port->device_type != IO_JUSTIFIER)) {
++		return;
++	}
++	int16_t line = -1;
++	uint16_t hc = 0;
++	if ((port->control & 0x80) && port->device.gun.x >= 0 && port->device.gun.y >= 0) {
++		uint8_t driven = port->output & port->control;
++		if (port->device_type == IO_MENACER || !(driven & 0x60) /* TH and TR low */) {
++			int x = port->device.gun.x;
++			if (port->device_type == IO_MENACER) {
++				//the Menacer's raw position is scaled up by the games
++				x = x * 289 / 320;
++			}
++			line = port->device.gun.y + port->device.gun.y_offset;
++			hc = x / 2 + port->device.gun.x_offset;
++			if (line < 0) {
++				line = -1;
++			}
++		}
++	}
++	vdp_set_gun(gun_vdp, line, hc);
++}
++
++void io_port_gun(io_port *port, int16_t x, int16_t y, uint8_t buttons, uint8_t wide)
++{
++	if (port->device_type != IO_MENACER && port->device_type != IO_JUSTIFIER) {
++		return;
++	}
++	port->device.gun.x = x;
++	port->device.gun.y = y;
++	port->device.gun.buttons = buttons;
++	port->device.gun.wide = wide;
++	gun_arm(port);
++}
++
+ void setup_io_devices(tern_node * config, rom_info *rom, sega_io *io)
+ {
+ 	io_port * ports = io->ports;
+@@ -390,6 +495,13 @@
+ 	process_device(io_1, ports);
+ 	process_device(io_2, ports+1);
+ 	process_device(io_ext, ports+2);
++	for (int i = 0; i < 3; i++)
++	{
++		if (ports[i].device_type == IO_MENACER || ports[i].device_type == IO_JUSTIFIER) {
++			gun_offsets(ports + i, rom ? rom->name : NULL);
++			gun_arm(ports + i);
++		}
++	}
+ 
+ 	uint8_t mouse_mode;
+ 	if (ports[0].device_type == IO_MOUSE || ports[1].device_type == IO_MOUSE || ports[2].device_type == IO_MOUSE) {
+@@ -1287,6 +1399,7 @@
+ 			}
+ 		}
+ 		port->control = value;
++		gun_arm(port);
+ 		if (port->device_type == IO_GAMEPAD6) {
+ 			uint8_t output = get_output_value(port, current_cycle, SLOW_RISE_DEVICE);
+ 			if (TH & (old_output ^ output)) {
+@@ -1318,6 +1431,7 @@
+ 	}
+ 	uint8_t old_output = get_output_value(port, current_cycle, SLOW_RISE_DEVICE);
+ 	port->output = value;
++	gun_arm(port);
+ 	uint8_t output = get_output_value(port, current_cycle, SLOW_RISE_DEVICE);
+ 	switch (port->device_type)
+ 	{
+@@ -1586,6 +1700,28 @@
+ 		device_driven = 0x3F;
+ 		break;
+ 	}
++	case IO_MENACER:
++		//MegaStation: D0 A, D1 the trigger, D2 B, D3 Start (active high); TL and TR 0, TH 1 (it goes low as the beam
++		//passes, but games read the buttons in vblank)
++		input = 0x40 | (port->device.gun.buttons & GUN_A ? 0x01 : 0) | (port->device.gun.buttons & GUN_TRIGGER ? 0x02 : 0)
++			| (port->device.gun.buttons & GUN_B ? 0x04 : 0) | (port->device.gun.buttons & GUN_START ? 0x08 : 0);
++		device_driven = 0x7F;
++		break;
++	case IO_JUSTIFIER:
++	{
++		//MegaStation: with TH held high, no gun answers; otherwise TR picks the gun (low: the first): D0 its trigger,
++		//D1 its Start (active low), TL, TR and TH 1, Left and Right 0. Only TH and TR driven as outputs count.
++		uint8_t driven = port->output & port->control;
++		if (driven & TH) {
++			input = 0x30;
++		} else if (driven & TR) {
++			input = 0x73;
++		} else {
++			input = 0x70 | (port->device.gun.buttons & GUN_TRIGGER ? 0 : 0x01) | (port->device.gun.buttons & GUN_START ? 0 : 0x02);
++		}
++		device_driven = 0x7F;
++		break;
++	}
+ 	case IO_MOUSE:
+ 	{
+ 		mouse_check_ready(port, current_cycle);
+--- a/io.h
++++ b/io.h
+@@ -78,6 +78,14 @@
+ 			uint8_t  remaining_bytes;
+ 		} heartbeat_trainer;
+ 		struct {
++			int16_t  x;         //MegaStation: where the gun is aimed, in the screen's pixels (-1: off the screen)
++			int16_t  y;
++			uint16_t x_offset;  //the game's own H counter offset and line offset (as Genesis Plus GX has them)
++			int16_t  y_offset;
++			uint8_t  buttons;   //GUN_* below
++			uint8_t  wide;      //the screen is 320 pixels wide (H40), not 256
++		} gun;
++		struct {
+ 			io_port  *ports;
+ 			uint32_t ready_cycle;
+ 			uint8_t  tr_counter;
+@@ -134,6 +142,14 @@
+ 	MAIN_UNIT_PAUSE
+ };
+ 
++//MegaStation: a light gun's buttons (io_port_gun)
++enum {
++	GUN_TRIGGER = 1,
++	GUN_A = 2,
++	GUN_B = 4,
++	GUN_START = 8
++};
++
+ enum {
+ 	MOUSE_LEFT = 1,
+ 	MOUSE_RIGHT = 2,
+@@ -154,6 +170,10 @@
+ uint8_t io_sctrl_read(io_port *port, uint32_t current_cycle);
+ uint32_t io_next_interrupt(io_port *port, uint32_t current_cycle);
+ void io_serialize(io_port *port, serialize_buffer *buf);
++//MegaStation: the Menacer and the Justifier (port 2): the VDP whose beam they see, and where one is aimed
++struct vdp_context;
++void io_set_gun_vdp(struct vdp_context *vdp);
++void io_port_gun(io_port *port, int16_t x, int16_t y, uint8_t buttons, uint8_t wide);
+ void io_deserialize(deserialize_buffer *buf, void *vport);
+ 
+ void io_port_gamepad_down(io_port *port, uint8_t button);
+--- a/libblastem.c
++++ b/libblastem.c
+@@ -126,6 +126,8 @@
+ static const struct retro_core_option_value io_2_values[] = {
+ 	{ "gamepad6.2", "6-button pad" },
+ 	{ "gamepad3.2", "3-button pad" },
++	{ "menacer", "Menacer (light gun)" },
++	{ "justifier", "Justifier (light gun)" },
+ 	{ "none", "None" },
+ 	{ NULL, NULL }
+ };
+@@ -1726,6 +1728,50 @@
+ //the discarded frame polled at - so the core would only ever poll during the
+ //frames the frontend feeds it stale input with, and the player's presses would
+ //never arrive.
++//MegaStation: a light gun in port 2 (the Menacer or a Justifier, "blastem_io_2"), from the frontend's gun on its
++//port 2: where it points in the picture as presented (the crop taken off), turned into the VDP's active area. The
++//trigger, A, B and Start; reloading is the trigger off the screen.
++static void poll_gun(void)
++{
++	if (current_system->type != SYSTEM_GENESIS && current_system->type != SYSTEM_SEGACD
++		&& current_system->type != SYSTEM_32X && current_system->type != SYSTEM_32XCD) {
++		return;
++	}
++	genesis_context *gen = (genesis_context *)current_system;
++	io_port *port = gen->io.ports + 1;
++	if (port->device_type != IO_MENACER && port->device_type != IO_JUSTIFIER) {
++		return;
++	}
++	vdp_context *vdp = gen->vdp;
++	uint8_t h40 = (vdp->regs[REG_MODE_4] & BIT_H40) != 0;
++	int active_w = h40 ? 320 : 256;
++	int frame_w = active_w + BORDER_LEFT + BORDER_RIGHT - (int)(overscan_left + overscan_right);
++	int frame_h = (video_standard == VID_NTSC ? 243 : 294) - (int)(overscan_top + overscan_bot);
++	int sx = retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
++	int sy = retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
++	uint8_t reload = retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD) != 0;
++	uint8_t off = reload || retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN);
++	int x = (sx + 0x7FFF) * frame_w / 0xFFFE + (int)overscan_left - BORDER_LEFT;
++	int y = (sy + 0x7FFF) * frame_h / 0xFFFE + (int)overscan_top - vdp->border_top;
++	if (off || x < 0 || x >= active_w || y < 0 || y >= vdp->inactive_start) {
++		x = y = -1;
++	}
++	uint8_t buttons = 0;
++	if (reload || retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER)) {
++		buttons |= GUN_TRIGGER;
++	}
++	if (retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_A)) {
++		buttons |= GUN_A;
++	}
++	if (retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_B)) {
++		buttons |= GUN_B;
++	}
++	if (retro_input_state(1, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START)) {
++		buttons |= GUN_START;
++	}
++	io_port_gun(port, x, y, buttons, h40);
++}
++
+ static void poll_input(void)
+ {
+ 	static int16_t prev_state[2][RETRO_DEVICE_ID_JOYPAD_L2];
+@@ -1736,6 +1782,7 @@
+ 	//TODO: handle other input device types
+ 	//TODO: handle more than 2 ports when appropriate
+ 	retro_input_poll();
++	poll_gun();
+ 	for (int port = 0; port < 2; port++)
+ 	{
+ 		for (int id = RETRO_DEVICE_ID_JOYPAD_B; id < RETRO_DEVICE_ID_JOYPAD_L2; id++)
+--- a/vdp.c
++++ b/vdp.c
+@@ -182,6 +182,7 @@
+ vdp_context *init_vdp_context_int(uint8_t region_pal, uint8_t has_max_vsram, uint8_t type)
+ {
+ 	vdp_context *context = calloc(1, sizeof(vdp_context) + VRAM_SIZE);
++	context->gun_line = -1;
+ 	context->sprite_draws = MAX_SPRITES_LINE;
+ 	context->fifo_write = 0;
+ 	context->fifo_read = -1;
+@@ -2113,6 +2114,32 @@
+ 
+ static uint32_t const h40_hsync_cycles[] = {19, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 19};
+ 
++static uint16_t get_ext_vcounter(vdp_context *context);
++//MegaStation: the H/V counter a light gun latches on its line: the H counter as the VDP counts its dots (H40: 00-B6
++//then E5-FF, H32: 00-93 then E9-FF), as Genesis Plus GX has it
++static uint16_t gun_hv(vdp_context *context)
++{
++	uint16_t hc;
++	if (context->regs[REG_MODE_4] & BIT_H40) {
++		hc = context->gun_hc % 210;
++		if (hc > 0xB6) {
++			hc += 0xE5 - 0xB7;
++		}
++	} else {
++		hc = context->gun_hc % 171;
++		if (hc > 0x93) {
++			hc += 0xE9 - 0x94;
++		}
++	}
++	return hc | get_ext_vcounter(context);
++}
++
++void vdp_set_gun(vdp_context *context, int16_t line, uint16_t hc)
++{
++	context->gun_line = line;
++	context->gun_hc = hc;
++}
++
+ static void vdp_advance_line(vdp_context *context)
+ {
+ #ifdef TIMING_DEBUG
+@@ -2275,6 +2302,17 @@
+ 		context->flags2 &= ~FLAG2_PAUSE;
+ 	}
+ 
++	//MegaStation: a light gun seeing the beam (the line is enough: games read the H counter from the latch)
++	if (context->gun_line >= 0 && context->vcounter == context->gun_line && context->type == VDP_GENESIS) {
++		if (context->regs[REG_MODE_1] & BIT_HVC_LATCH) {
++			context->hv_latch = gun_hv(context);
++		}
++		if (context->regs[REG_MODE_3] & BIT_EINT_EN && !context->eint_pending) {
++			context->eint_pending = 1;
++			context->pending_eint_start = context->cycles;
++		}
++	}
++
+ 	if (context->state != ACTIVE) {
+ 		context->hint_counter = context->regs[REG_HINT];
+ 	} else if (context->hint_counter) {
+@@ -5873,6 +5911,11 @@
+ 	if ((context->regs[REG_MODE_2] & BIT_MODE_5) && (context->regs[REG_MODE_1] & BIT_HVC_LATCH)) {
+ 		return context->hv_latch;
+ 	}
++	//MegaStation: on a light gun's line, its counter even with the latch off, as Genesis Plus GX does it (a few gun
++	//games leave the latch off and allow for it themselves)
++	if ((context->regs[REG_MODE_2] & BIT_MODE_5) && context->gun_line >= 0 && context->vcounter == context->gun_line) {
++		return gun_hv(context);
++	}
+ 	uint16_t hv;
+ 	if (context->regs[REG_MODE_2] & BIT_MODE_5) {
+ 		hv = context->hslot;
+@@ -6377,6 +6420,21 @@
+ 	return context->cycles + vdp_cycles_to_line(context, context->inactive_start);
+ }
+ 
++//MegaStation: when a light gun's external interrupt (level 2) comes
++uint32_t vdp_next_eint(vdp_context * context)
++{
++	if (!(context->regs[REG_MODE_3] & BIT_EINT_EN)) {
++		return 0xFFFFFFFF;
++	}
++	if (context->eint_pending) {
++		return context->pending_eint_start;
++	}
++	if (context->gun_line < 0) {
++		return 0xFFFFFFFF;
++	}
++	return context->cycles + vdp_cycles_to_line(context, context->gun_line);
++}
++
+ uint32_t vdp_next_hint(vdp_context * context)
+ {
+ 	if (!(context->regs[REG_MODE_1] & BIT_HINT_EN)) {
+--- a/vdp.h
++++ b/vdp.h
+@@ -240,6 +240,13 @@
+ 	uint16_t       col_1;
+ 	uint16_t       col_2;
+ 	uint16_t       hv_latch;
++	//MegaStation: a light gun (the Menacer or a Justifier) on the beam's path. gun_line is the line it sees the beam on
++	//(-1: none), gun_hc the dot it sees it at (half pixels from the left edge, plus the game's offset); on that line the
++	//VDP latches the H/V counter and, with external interrupts on, raises one (level 2)
++	int16_t        gun_line;
++	uint16_t       gun_hc;
++	uint8_t        eint_pending;
++	uint32_t       pending_eint_start;
+ 	uint16_t       prefetch;
+ 	uint16_t       test_regs[8];
+ 	//stores 2-bit palette + 4-bit palette index + priority for current sprite line
+@@ -303,6 +310,8 @@
+ uint16_t vdp_data_port_read(vdp_context * context, uint32_t *cpu_cycle, uint32_t cpu_divider);
+ uint8_t vdp_data_port_read_pbc(vdp_context * context);
+ void vdp_latch_hv(vdp_context *context);
++uint32_t vdp_next_eint(vdp_context *context);
++void vdp_set_gun(vdp_context *context, int16_t line, uint16_t hc);
+ uint16_t vdp_hv_counter_read(vdp_context * context);
+ void vdp_adjust_cycles(vdp_context * context, uint32_t deduction);
+ uint32_t vdp_next_hint(vdp_context * context);

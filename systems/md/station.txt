@@ -1,0 +1,8 @@
+# MegaStation's own details, read by tools/make-station-art.py and tools/make-ymirstation-case-textures.py --system md
+name=MegaStation
+title_id=PPSA98645
+label=MD
+credit1=MegaStation-PS5 by JJBurtenshaw
+credit2=BlastEm by Michael Pavone - interface by AngelXex
+accent=#e03a3a
+logo=megastation-logo.png

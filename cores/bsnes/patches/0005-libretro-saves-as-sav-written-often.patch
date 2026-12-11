@@ -1,0 +1,44 @@
+--- a/bsnes/target-libretro/libretro.cpp
++++ b/bsnes/target-libretro/libretro.cpp
+@@ -631,6 +631,15 @@
+ 		emulator->run();
+ 	else
+ 		run_with_runahead(run_ahead_frames);
++
++	// CycleStation: the battery save written every 5 seconds too, not only when the game is closed (a console closing the
++	// app or losing power doesn't close it); a game without one writes nothing
++	static unsigned frames_since_save;
++	if (++frames_since_save >= 300)
++	{
++		frames_since_save = 0;
++		program->save();
++	}
+ }
+ 
+ RETRO_API size_t retro_serialize_size()
+--- a/bsnes/target-libretro/program.cpp
++++ b/bsnes/target-libretro/program.cpp
+@@ -494,11 +494,21 @@
+ 		auto suffix = Location::suffix(base_name);
+ 		auto base = Location::base(base_name.transform("\\", "/"));
+ 
++		// CycleStation: <game>.sav, as its Saves screen lists them (an earlier .srm is read when there's no .sav yet)
+ 		const char *save = nullptr;
++		string old_path;
+ 		if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &save) && save)
+-			save_path = { string(save).transform("\\", "/"), "/", base.trimRight(suffix, 1L), ".srm" };
++		{
++			save_path = { string(save).transform("\\", "/"), "/", base.trimRight(suffix, 1L), ".sav" };
++			old_path = { string(save).transform("\\", "/"), "/", base.trimRight(suffix, 1L), ".srm" };
++		}
+ 		else
+-			save_path = { base_name.trimRight(suffix, 1L), ".srm" };
++		{
++			save_path = { base_name.trimRight(suffix, 1L), ".sav" };
++			old_path = { base_name.trimRight(suffix, 1L), ".srm" };
++		}
++		if (mode == vfs::file::mode::read && !file::exists(save_path) && file::exists(old_path))
++			return vfs::fs::file::open(old_path, mode);
+ 
+ 		return vfs::fs::file::open(save_path, mode);
+ 	}

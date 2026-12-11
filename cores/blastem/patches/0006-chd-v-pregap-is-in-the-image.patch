@@ -1,0 +1,38 @@
+CHD: a pregap type starting with V is stored in the image
+
+chdman writes PGTYPE:V<type> when a cue sheet's INDEX 00 lies inside the
+file: the pregap's frames are part of the track's frames in the CHD (MAME's
+cdrom.cpp and SwanStation read it so). chdimage.c had it the other way
+round, faking a second pregap in front of each such audio track: index 1,
+the audio and the disc's end all landed two seconds late per track.
+
+--- a/chdimage.c
++++ b/chdimage.c
+@@ -187,19 +187,20 @@
+ 		if (sscanf(metadata, CDROM_TRACK_METADATA_FORMAT, &tracknum, type, subtype, &frames) != 4) {
+ 			return 0;
+ 		}
+-		strcpy(pgtype, "V");
++		pgtype[0] = 0; //the old format records no pregap
+ 	} else {
+ 		return 0;
+ 	}
+ 
+ 	parse_track_type(track, type);
+ 	track->has_subcodes = parse_subcode_type(subtype);
+-	//A pregap type starting with V is one MAME generated rather than stored, so
+-	//those frames are not in the image and blastem has to fake them. Anything
+-	//else means the pregap is part of the frames the metadata counts, so it
+-	//takes up image space and only moves where index 1 falls.
+-	track->fake_pregap = pgtype[0] == 'V' ? pregap : 0;
+-	*real_pregap_out = pgtype[0] == 'V' ? 0 : pregap;
++	//A pregap type starting with V means the pregap's frames are in the image
++	//(chdman writes it for a cue sheet's INDEX 00 inside the file): they are part
++	//of the frames the metadata counts, so they take up image space and only move
++	//where index 1 falls. Without the V the pregap is not stored and blastem has
++	//to fake it. This is how MAME (cdrom.cpp) and libchdr's users read it.
++	track->fake_pregap = pgtype[0] == 'V' ? 0 : pregap;
++	*real_pregap_out = pgtype[0] == 'V' ? pregap : 0;
+ 	*frames_out = frames;
+ 	return 1;
+ }

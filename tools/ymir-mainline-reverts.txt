@@ -1,0 +1,7 @@
+# Mainline Ymir commits that tools/build-ymir.sh undoes in its copy of the checkout: their changes to Ymir's core
+# (libs/ymir-core) applied in reverse, when the checkout has the commit (an older one is built as it is). A line:
+# the commit, then why. Remove a line once mainline has fixed what it broke.
+
+# "fix(VDP2): Force TVSTAT.VBLANK signal to asserted when TVMD.DISP is not asserted" (2026-11): The House of the Dead
+# and Maximum Force stall on a black screen after the SEGA licence screen with it, and start without it.
+fd3e4398

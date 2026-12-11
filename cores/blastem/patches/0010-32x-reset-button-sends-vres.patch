@@ -1,0 +1,106 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] 32X: the console's Reset button sends the SH-2s their VRES interrupt
+
+On a 32X, the Reset button restarts the 68000 only; each SH-2 gets VRES, a
+level 14 interrupt (vector 71) that no interrupt mask turns off, and its
+game's handler (cleared through the VRES interrupt clear register, 0x4014)
+takes it back to where it waits for the 68000. BlastEm had the register but
+never raised the interrupt: on a reset the SH-2s went on with the game while
+the 68000 started over, and its start-up waited for SH-2s that never answered
+(After Burner and Spider-Man froze, BC Racers stopped taking input,
+Blackthorne showed the Sega logo and went back to the game).
+
+---
+--- a/32x.c
++++ b/32x.c
+@@ -235,6 +235,17 @@
+ 	s32x_video_run(&mars->video, target);
+ }
+ 
++//The console's Reset button: the 68000 starts over and each SH-2 gets a VRES interrupt (its game's handler takes it back
++//to where it waits for the 68000); nothing else on the 32X is reset
++void main_sh2_next_int(sh2_context *sh2);
++void sub_sh2_next_int(sh2_context *sh2);
++void s32x_vres(s32x *mars)
++{
++	mars->vres_main_pending = mars->vres_sub_pending = 1;
++	main_sh2_next_int(mars->main);
++	sub_sh2_next_int(mars->sub);
++}
++
+ void main_sh2_next_int(sh2_context *sh2)
+ {
+ 	s32x *mars = sh2->system;
+@@ -242,6 +253,12 @@
+ 	sh2->int_cycle = 0xFFFFFFFF;
+ 	sh2->int_priority = priority_mask;
+ 	sh2->int_ack = NULL;
++	//VRES (the console's Reset button), level 14: not masked by the interrupt mask register
++	if (priority_mask < 14 && mars->vres_main_pending) {
++		sh2->int_cycle = sh2->cycles;
++		sh2->int_vector = 71;
++		sh2->int_priority = 14;
++	}
+ 	if (priority_mask < 12) {
+ 		uint32_t vint_cycle = 0xFFFFFFFF;
+ 		if (mars->sh2_regs[S32X_SH2_INT_CTRL] & BIT_VERT_INT_EN) {
+@@ -311,6 +328,12 @@
+ 	sh2->int_cycle = 0xFFFFFFFF;
+ 	sh2->int_priority = priority_mask;
+ 	sh2->int_ack = NULL;
++	//VRES (the console's Reset button), level 14: not masked by the interrupt mask register
++	if (priority_mask < 14 && mars->vres_sub_pending) {
++		sh2->int_cycle = sh2->cycles;
++		sh2->int_vector = 71;
++		sh2->int_priority = 14;
++	}
+ 	if (priority_mask < 12) {
+ 		uint32_t vint_cycle = 0xFFFFFFFF;
+ 		if (mars->sh2_regs[S32X_SH2_SUB_INT] & BIT_VERT_INT_EN) {
+@@ -929,6 +952,15 @@
+ 			sub_sh2_next_int(sh2);
+ 		}
+ 		break;
++	case S32X_VRES_INT_CLR:
++		if (sh2->main) {
++			mars->vres_main_pending = 0;
++			main_sh2_next_int(sh2);
++		} else {
++			mars->vres_sub_pending = 0;
++			sub_sh2_next_int(sh2);
++		}
++		break;
+ 	case S32X_CMD_INT_CLR:
+ 		if (sh2->main) {
+ 			mars->regs[S32X_INT_CTRL] &= ~BIT_MAIN_INT;
+--- a/32x.h
++++ b/32x.h
+@@ -107,6 +107,8 @@
+ 	uint8_t      pwm_timer;
+ 	uint8_t      pwm_main_int_pending;
+ 	uint8_t      pwm_sub_int_pending;
++	uint8_t      vres_main_pending; //the console's Reset button: VRES, until each SH-2 clears it
++	uint8_t      vres_sub_pending;
+ 	uint8_t      scope_left;
+ 	uint8_t      scope_right;
+ 	uint8_t      dreq_fifo_write;
+@@ -119,6 +121,7 @@
+ s32x *alloc_32x(system_media *media, uint8_t pal, uint8_t cd_boot);
+ void free_32x(s32x *mars);
+ void s32x_run(s32x *mars, uint32_t target);
++void s32x_vres(s32x *mars);
+ void s32x_adjust_cycles(s32x *mars, uint32_t deduction);
+ void s32x_enable_scope(s32x *mars, oscilloscope *scope, uint32_t main_clock);
+ void s32x_set_speed(s32x *mars, uint32_t main_clock);
+--- a/genesis.c
++++ b/genesis.c
+@@ -2128,6 +2128,9 @@
+ 			}
+ 			//Is there any sort of VDP reset?
+ 			m68k_reset(gen->m68k);
++			if (gen->mars) {
++				s32x_vres(gen->mars);
++			}
+ 		}
+ 		if (gen->header.delayed_load_slot) {
+ 			load_state(&gen->header, gen->header.delayed_load_slot - 1);

@@ -1,0 +1,50 @@
+--- a/libco/amd64.c
++++ b/libco/amd64.c
+@@ -100,6 +100,34 @@
+     #include <sys/mman.h>
+   #endif
+ 
++  /* The same code assembled into the text section, so that no page has to be made executable at run time (the PS5
++   * doesn't let an app's data become code; CycleStation, tools/build-bsnes.sh). */
++  extern void libco_swap_text(cothread_t, cothread_t) __asm__("libco_swap_text");
++  __asm__(
++    ".text\n"
++    ".p2align 4\n"
++    ".type libco_swap_text,@function\n"
++    "libco_swap_text:\n"
++    "  movq %rsp,(%rsi)\n"
++    "  movq (%rdi),%rsp\n"
++    "  popq %rax\n"
++    "  movq %rbp,8(%rsi)\n"
++    "  movq %rbx,16(%rsi)\n"
++    "  movq %r12,24(%rsi)\n"
++    "  movq %r13,32(%rsi)\n"
++    "  movq %r14,40(%rsi)\n"
++    "  movq %r15,48(%rsi)\n"
++    "  movq 8(%rdi),%rbp\n"
++    "  movq 16(%rdi),%rbx\n"
++    "  movq 24(%rdi),%r12\n"
++    "  movq 32(%rdi),%r13\n"
++    "  movq 40(%rdi),%r14\n"
++    "  movq 48(%rdi),%r15\n"
++    "  jmp *%rax\n"
++    ".size libco_swap_text, .-libco_swap_text\n"
++  );
++  #define LIBCO_SWAP_TEXT
++
+   static void co_init() {
+     #ifdef LIBCO_MPROTECT
+     unsigned long long addr = (unsigned long long)co_swap_function;
+@@ -122,8 +150,12 @@
+ cothread_t co_derive(void* memory, unsigned int size, void (*entrypoint)(void)) {
+   cothread_t handle;
+   if(!co_swap) {
++    #if defined(LIBCO_SWAP_TEXT)
++    co_swap = libco_swap_text;
++    #else
+     co_init();
+     co_swap = (void (*)(cothread_t, cothread_t))co_swap_function;
++    #endif
+   }
+   if(!co_active_handle) co_active_handle = &co_active_buffer;
+ 

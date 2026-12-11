@@ -1,0 +1,131 @@
+--- a/bsnes/target-libretro/program.cpp
++++ b/bsnes/target-libretro/program.cpp
+@@ -44,6 +44,8 @@
+ 	auto openRomSuperFamicom(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+ 	auto openRomGameBoy(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
+ 	auto openRomBSMemory(string name, vfs::file::mode mode) -> shared_pointer<vfs::file>;
++	auto openFirmwareSuperFamicom(string name) -> shared_pointer<vfs::file>;
++	auto checkFirmwareSuperFamicom() -> void;
+ 	
+ 	auto hackPatchMemory(vector<uint8_t>& data) -> void;
+ 	auto updateVideoPalette() -> void;
+@@ -449,6 +451,11 @@
+ 		return vfs::fs::file::open({Location::notsuffix(superFamicom.location), name}, mode);
+ 	}
+ 
++	if(mode == vfs::file::mode::read)
++	{
++		if(auto fp = openFirmwareSuperFamicom(name)) return fp;
++	}
++
+ 	if(name == "save.ram")
+ 	{
+ 		string save_path;
+@@ -593,9 +600,107 @@
+ 		memory::copy(&superFamicom.firmware[0], &rom[offset], size);
+ 		offset += size;
+ 	}
++	checkFirmwareSuperFamicom();
+ 	return true;
+ }
+ 
++// Coprocessor firmware, found as the bsnes front end finds it (target-bsnes/program/game-rom.cpp):
++// first the firmware on the end of the game file, then the system folder, as <chip>.<content>.rom
++// (dsp1.program.rom, cx4.data.rom, ...) or one <chip>.rom holding both parts (dsp1.rom, st018.rom, ...).
++struct FirmwarePart {
++	const char* name;     // the file bsnes asks for
++	const char* node;     // its memory node in the manifest
++	const char* content;  // the file name part after the chip
++	uint whole;           // size of the firmware appended to the game, and of a <chip>.rom
++	uint offset;
++	uint size;
++};
++
++static const FirmwarePart firmwareParts[] = {
++	{"arm6.program.rom",     "game/board/memory(type=ROM,content=Program,architecture=ARM6)",     "program", 0x28000, 0x00000, 0x20000},
++	{"arm6.data.rom",        "game/board/memory(type=ROM,content=Data,architecture=ARM6)",        "data",    0x28000, 0x20000, 0x08000},
++	{"hg51bs169.data.rom",   "game/board/memory(type=ROM,content=Data,architecture=HG51BS169)",   "data",    0x00c00, 0x00000, 0x00c00},
++	{"lr35902.boot.rom",     "game/board/memory(type=ROM,content=Boot,architecture=LR35902)",     "boot",    0x00100, 0x00000, 0x00100},
++	{"upd7725.program.rom",  "game/board/memory(type=ROM,content=Program,architecture=uPD7725)",  "program", 0x02000, 0x00000, 0x01800},
++	{"upd7725.data.rom",     "game/board/memory(type=ROM,content=Data,architecture=uPD7725)",     "data",    0x02000, 0x01800, 0x00800},
++	{"upd96050.program.rom", "game/board/memory(type=ROM,content=Program,architecture=uPD96050)", "program", 0x0d000, 0x00000, 0x0c000},
++	{"upd96050.data.rom",    "game/board/memory(type=ROM,content=Data,architecture=uPD96050)",    "data",    0x0d000, 0x0c000, 0x01000},
++};
++
++static auto firmwareFolder() -> string {
++	const char* dir = nullptr;
++	if(environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &dir) && dir && *dir)
++		return string(dir).transform("\\", "/");
++	return "";
++}
++
++// The part's bytes, or nothing: from the game file, <chip>.<content>.rom or <chip>.rom.
++static auto readFirmwarePart(const FirmwarePart& part, Program::SuperFamicom& game, string* chip) -> vector<uint8_t> {
++	vector<uint8_t> out;
++	auto memory = game.document[part.node];
++	if(!memory) return out;
++	string id = memory["identifier"].text().downcase();
++	if(chip) *chip = id;
++	if(game.firmware.size() == part.whole) {
++		out.resize(part.size);
++		memory::copy(out.data(), &game.firmware[part.offset], part.size);
++		return out;
++	}
++	string folder = firmwareFolder();
++	if(!folder || !id) return out;
++	string single = {folder, "/", id, ".", part.content, ".rom"};
++	if(file::exists(single) && file::size(single) == part.size) {
++		out = file::read(single);
++		if(out.size() == part.size) return out;
++		out.reset();
++	}
++	string combined = {folder, "/", id, ".rom"};
++	if(file::exists(combined) && file::size(combined) == part.whole) {
++		auto data = file::read(combined);
++		if(data.size() == part.whole) {
++			out.resize(part.size);
++			memory::copy(out.data(), &data[part.offset], part.size);
++		}
++	}
++	return out;
++}
++
++auto Program::openFirmwareSuperFamicom(string name) -> shared_pointer<vfs::file> {
++	for(auto& part : firmwareParts) {
++		if(name != part.name) continue;
++		auto data = readFirmwarePart(part, superFamicom, nullptr);
++		if(data.size()) return vfs::memory::file::open(data.data(), data.size());
++		return {};
++	}
++	return {};
++}
++
++// Says which firmware a game needs and doesn't have. bsnes falls back to its high-level DSP1, DSP2, DSP4 and ST010 by
++// itself; the Cx4 (Mega Man X2 and X3) has no fallback, so without its firmware that game alone uses the high-level Cx4.
++auto Program::checkFirmwareSuperFamicom() -> void {
++	for(auto& part : firmwareParts) {
++		string chip;
++		if(!superFamicom.document[part.node]) continue;
++		if(readFirmwarePart(part, superFamicom, &chip).size()) continue;
++		string file = {chip, ".", part.content, ".rom"};
++		string text;
++		// bsnes has high-level versions of these; DSP3, ST011 and ST018 have none
++		bool hle = chip == "cx4" || chip == "dsp1" || chip == "dsp1b" || chip == "dsp2" || chip == "dsp4" || chip == "st010";
++		if(chip == "cx4") emulator->configure("Hacks/Coprocessor/PreferHLE", true);
++		if(hle) {
++			text = {"Firmware ", file, " not found: using the high-level ", chip == "cx4" ? string("Cx4") : string(chip).upcase()};
++		} else {
++			text = {"Firmware ", file, " not found: this game needs it in the BIOS folder"};
++		}
++		if(libretro_print) libretro_print(RETRO_LOG_WARN, "%s\n", (const char*)text);
++		if(environ_cb) {
++			retro_message msg = {(const char*)text, 360};
++			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
++		}
++		return;  // one message is enough
++	}
++}
++
+ auto Program::loadGameBoy(string location) -> bool {
+ 	vector<uint8_t> rom;
+ 	rom = loadFile(location);

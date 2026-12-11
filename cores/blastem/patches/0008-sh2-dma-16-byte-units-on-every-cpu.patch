@@ -1,0 +1,34 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] SH-2 DMA: 16-byte transfer units on every CPU, not only x86 builds
+
+sh7095_dmac_transfer's case for a channel set to 16-byte units (CHCR TS=11)
+was inside #if defined(X86_32) | defined(X86_64), its label with it. This
+BlastEm is built with CPU=ps5 (so its Makefile builds the generated cores), so
+neither is defined and those transfers had no case. The 32X CD games from
+Digital Pictures (Night Trap, Corpse Killer, Slam City) copy each decoded video
+frame from SDRAM to the frame buffer with a 16-byte burst DMA, then wait for TE
+with a timeout and stop the channel when it runs out. The copy never finished,
+so only the top of each frame was drawn.
+
+Nothing in the case needs x86: without the x86 back end, burst_read is
+sh2_generic_burst_read, and the static buffer's alignment does no harm.
+
+---
+--- a/sh7095.c
++++ b/sh7095.c
+@@ -180,7 +180,6 @@
+ 		break;
+ 
+ 	case 16:
+-#if defined(X86_32) | defined(X86_64)
+ 	{
+ 		//GCC won't actually give us our requested alignemnt on the stack unless it's <= system stack alignemnt
+ 		//Windows only guarantees 4-byte alignment in its 32-bit ABI so this will crash there if not static
+@@ -195,7 +194,6 @@
+ 		*src += 4 * src_delta;
+ 		break;
+ 	}
+-#endif
+ 	case 4:
+ 		val16 = sh2->read16[1](*src, sh2);
+ 		sh2->write16[1](*dst, sh2, val16);

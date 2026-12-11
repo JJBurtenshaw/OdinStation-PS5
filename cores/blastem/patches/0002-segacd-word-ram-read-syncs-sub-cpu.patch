@@ -1,0 +1,67 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] Sega CD: the main CPU reading word RAM it does not have brings the sub CPU up to now first
+
+The BIOS hands word RAM to the main CPU right after clearing its comm flag; the
+main CPU, seeing the flag clear, copies the boot code out of word RAM a few
+instructions later. With the generated 68000 interpreter (NEW_CORE) the sub CPU
+had not run that far yet, so the copy read 1M-mode RAM (zeros) and every disc
+froze after the logo. Reading unowned word RAM now runs the sub CPU up to the
+main CPU's cycle first (as a gate array read does) and reads the RAM if it is
+the main CPU's by then.
+
+scd_run also clears the sub CPU's should_return before running it again, as
+resume_68k does on the x86 core: the interpreter now stops on it (0003) and
+leaves the clearing to whoever runs it.
+
+---
+--- a/segacd.c
++++ b/segacd.c
+@@ -265,11 +265,27 @@
+ 	return vcontext;
+ }
+ 
++void scd_run(segacd_context *cd, uint32_t cycle);
++uint32_t gen_cycle_to_scd(uint32_t cycle, genesis_context *gen);
++
++//The main CPU reading word RAM it doesn't have at the moment: the sub CPU may hand it over within the next few
++//instructions (the BIOS clears its comm flag first, then sets the memory mode), so bring the sub CPU up to now first,
++//as a read of the gate array does, and read the RAM if it's the main CPU's after all
++static uint16_t *main_word_ram_synced(m68k_context *m68k, segacd_context *cd, genesis_context *gen)
++{
++	scd_run(cd, gen_cycle_to_scd(m68k->cycles, gen));
++	return m68k->mem_pointers[cd->memptr_start_index + 1];
++}
++
+ static uint16_t unmapped_word_read16(uint32_t address, void *vcontext)
+ {
+ 	m68k_context *m68k = vcontext;
+ 	genesis_context *gen = m68k->system;
+ 	segacd_context *cd = gen->expansion;
++	uint16_t *now_main = main_word_ram_synced(m68k, cd, gen);
++	if (now_main) {
++		return now_main[(address & 0x1FFFF) >> 1];
++	}
+ 	if (cd->gate_array[GA_MEM_MODE] & BIT_MEM_MODE) {
+ 		return cd->word_ram[address + cd->bank_toggle];
+ 	} else {
+@@ -282,6 +298,11 @@
+ 	m68k_context *m68k = vcontext;
+ 	genesis_context *gen = m68k->system;
+ 	segacd_context *cd = gen->expansion;
++	uint16_t *now_main = main_word_ram_synced(m68k, cd, gen);
++	if (now_main) {
++		uint16_t word = now_main[(address & 0x1FFFF) >> 1];
++		return (address & 1) ? word : word >> 8;
++	}
+ 	if (cd->gate_array[GA_MEM_MODE] & BIT_MEM_MODE) {
+ 		if (address & 1) {
+ 			return cd->word_ram[(address & ~1) + cd->bank_toggle];
+@@ -1266,6 +1287,8 @@
+ 				m68k_reset(cd->m68k);
+ 			} else {
+ 				calculate_target_cycle(cd->m68k);
++				//resume_68k clears this on the x86 core; the interpreter's loop stops on it and leaves it to us
++				cd->m68k->should_return = 0;
+ 				resume_68k(cd->m68k);
+ 			}
+ 		} else {

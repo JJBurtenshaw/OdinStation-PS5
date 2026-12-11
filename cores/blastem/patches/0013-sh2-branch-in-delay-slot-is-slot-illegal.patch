@@ -1,0 +1,376 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] SH-2: a branch in a delay slot takes the slot illegal exception
+
+A branch in a delayed branch's delay slot is a slot illegal instruction: the
+SH-2 doesn't execute it, it takes exception vector 6, pushing the SR and the
+delayed branch's target, as trapa pushes its return address. BlastEm executed
+the branch. Surgical Strike's 32X CD version has an rts with a bsr in its slot,
+and counts on the exception: with the bsr executed, the main SH-2 ran into
+zeroes just past the license screen ("Unimplemented instruction: 0,
+pc=6000158"). PicoDrive has handled this since 2017 (notaz, "sh2: handle some
+branch exceptions", 6a5b1b36).
+
+A flag, in_slot, is set when a branch fetches its delay slot and cleared by
+every other fetch (delay_slot can't tell: it is also set by the instructions
+that only hold off interrupts), and every branch checks it first: bf, bt,
+bf/s, bt/s, bra, braf, bsr, bsrf, jmp, jsr, rts and rte. The 32X's SH-2
+rollback keeps it with the rest of the state it saves.
+
+---
+--- a/sh2.cpu
++++ b/sh2.cpu
+@@ -77,6 +77,7 @@
+ 	cache_lru 32 64
+ 	peripherals 8 512
+ 	delay_slot 8
++	in_slot 8
+ 	main 8
+ 
+ flags
+@@ -188,6 +189,7 @@
+ 		end
+ 	end
+ 	delay_slot = 0
++	in_slot = 0
+ 	did_mem = 0
+ 
+ sh2_fetch_delay_slot
+@@ -205,8 +207,27 @@
+ 		prefetch_cur = scratch1
+ 	end
+ 	delay_slot = 1
++	in_slot = 1
+ 	did_mem = 0
+ 
++#A branch in a delayed branch's delay slot is a slot illegal instruction: the SH-2 doesn't execute it, it takes
++#exception vector 6, saving the SR and the delayed branch's target (Surgical Strike's 32X CD version has one, in an
++#rts's slot, and counts on this)
++sh2_slot_illegal
++	cycles 2
++	r15 -= 4
++	sh2_collect_sr
++	sh2_write32 r15 sr
++	cycles 2
++	r15 -= 4
++	scratch1 = pc + 2
++	sh2_write32 r15 scratch1
++	sh2_vector_read 6
++	pc = scratch1 - 2
++	cycles 3
++	prefetch_full = 0
++	sh2_fetch
++
+ sh2_disperse_sr
+ 	sr &= 0x3F3
+ 	t = sr & 1
+@@ -239,6 +260,7 @@
+ 	vbr = 0
+ 	sleeping = 0
+ 	prefetch_full = 0
++	in_slot = 0
+ 	ocall periph_reset
+ 	sh2_vector_read 0
+ 	pc = scratch1 - 2
+@@ -1051,122 +1073,166 @@
+ 
+ 10001011DDDDDDDD bf
+ 	local disp 32
+-	cycles 1
+-	if t = 0
+-		disp = sext 16 D
+-		disp = sext 32 disp
+-		disp <<= 1
+-		pc += disp
+-		pc += 2
+-		prefetch_full = 0
+-		cycles 2
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		if t = 0
++			disp = sext 16 D
++			disp = sext 32 disp
++			disp <<= 1
++			pc += disp
++			pc += 2
++			prefetch_full = 0
++			cycles 2
++		end
++		sh2_fetch
+ 	end
+-	sh2_fetch
+ 
+ 10001001DDDDDDDD bt
+ 	local disp 32
+-	cycles 1
+-	if t
+-		disp = sext 16 D
+-		disp = sext 32 disp
+-		disp <<= 1
+-		pc += disp
+-		pc += 2
+-		prefetch_full = 0
+-		cycles 2
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		if t
++			disp = sext 16 D
++			disp = sext 32 disp
++			disp <<= 1
++			pc += disp
++			pc += 2
++			prefetch_full = 0
++			cycles 2
++		end
++		sh2_fetch
+ 	end
+-	sh2_fetch
+ 
+ 10001111DDDDDDDD bf_s
+ 	local disp 32
+-	cycles 1
+-	if t = 0
+-		disp = sext 16 D
+-		disp = sext 32 disp
+-		disp <<= 1
+-		sh2_fetch_delay_slot
+-		pc += disp
+-		cycles 1
++	if in_slot
++		sh2_slot_illegal
+ 	else
+-		sh2_fetch
++		cycles 1
++		if t = 0
++			disp = sext 16 D
++			disp = sext 32 disp
++			disp <<= 1
++			sh2_fetch_delay_slot
++			pc += disp
++			cycles 1
++		else
++			sh2_fetch
++		end
+ 	end
+ 
+ 10001101DDDDDDDD bt_s
+ 	local disp 32
+-	cycles 1
+-	if t
+-		disp = sext 16 D
+-		disp = sext 32 disp
+-		disp <<= 1
+-		sh2_fetch_delay_slot
+-		pc += disp
+-		cycles 1
++	if in_slot
++		sh2_slot_illegal
+ 	else
+-		sh2_fetch
++		cycles 1
++		if t
++			disp = sext 16 D
++			disp = sext 32 disp
++			disp <<= 1
++			sh2_fetch_delay_slot
++			pc += disp
++			cycles 1
++		else
++			sh2_fetch
++		end
+ 	end
+ 
+ 1010DDDDDDDDDDDD bra
+ 	nospecialize D
+ 	local disp 32
+ 	local temp 32
+-	cycles 1
+-	disp = D
+-	temp = disp & 0x800
+-	if temp
+-		disp |= 0xFFFFF000
+-	end
+-	disp <<= 1
+-	sh2_fetch_delay_slot
+-	pc += disp
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		disp = D
++		temp = disp & 0x800
++		if temp
++			disp |= 0xFFFFF000
++		end
++		disp <<= 1
++		sh2_fetch_delay_slot
++		pc += disp
++		cycles 1
++	end
+ 
+ 0000MMMM00100011 braf
+-	cycles 1
+-	sh2_fetch_delay_slot
+-	pc += gpr.M
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		sh2_fetch_delay_slot
++		pc += gpr.M
++		cycles 1
++	end
+ 
+ 1011DDDDDDDDDDDD bsr
+ 	nospecialize D
+ 	local disp 32
+ 	local temp 32
+-	cycles 1
+-	disp = D
+-	temp = disp & 0x800
+-	if temp
+-		disp |= 0xFFFFF000
+-	end
+-	disp <<= 1
+-	pr = pc + 4
+-	sh2_fetch_delay_slot
+-	pc += disp
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		disp = D
++		temp = disp & 0x800
++		if temp
++			disp |= 0xFFFFF000
++		end
++		disp <<= 1
++		pr = pc + 4
++		sh2_fetch_delay_slot
++		pc += disp
++		cycles 1
++	end
+ 
+ 0000MMMM00000011 bsrf
+-	cycles 1
+-	pr = pc + 4
+-	sh2_fetch_delay_slot
+-	pc += gpr.M
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		pr = pc + 4
++		sh2_fetch_delay_slot
++		pc += gpr.M
++		cycles 1
++	end
+ 
+ 0100MMMM00101011 jmp
+-	cycles 1
+-	sh2_fetch_delay_slot
+-	pc = gpr.M - 2
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		sh2_fetch_delay_slot
++		pc = gpr.M - 2
++		cycles 1
++	end
+ 
+ 0100MMMM00001011 jsr
+-	cycles 1
+-	pr = pc + 4
+-	sh2_fetch_delay_slot
+-	pc = gpr.M - 2
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		pr = pc + 4
++		sh2_fetch_delay_slot
++		pc = gpr.M - 2
++		cycles 1
++	end
+ 
+ 0000000000001011 sh2_rts
+-	cycles 1
+-	sh2_fetch_delay_slot
+-	pc = pr - 2
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		sh2_fetch_delay_slot
++		pc = pr - 2
++		cycles 1
++	end
+ 
+ 0000000000001000 clrt
+ 	cycles 1
+@@ -1366,19 +1432,23 @@
+ 	delay_slot = 1 #not actually a delay slot, but no interrupts accepted
+ 
+ 0000000000101011 rte
+-	cycles 1
+-	sh2_fetch_delay_slot
+-	cycles 1
+-	sh2_read32_data r15
+-	pc = scratch1 - 2
+-	r15 += 4
+-	cycles 1
+-	sh2_read32_data r15
+-	sr = scratch1 & 0x3F3
+-	sh2_disperse_sr
+-	update_sync
+-	r15 += 4
+-	cycles 1
++	if in_slot
++		sh2_slot_illegal
++	else
++		cycles 1
++		sh2_fetch_delay_slot
++		cycles 1
++		sh2_read32_data r15
++		pc = scratch1 - 2
++		r15 += 4
++		cycles 1
++		sh2_read32_data r15
++		sr = scratch1 & 0x3F3
++		sh2_disperse_sr
++		update_sync
++		r15 += 4
++		cycles 1
++	end
+ 
+ 11000011IIIIIIII trapa
+ 	nospecialize I
+--- a/32x.c
++++ b/32x.c
+@@ -168,6 +168,7 @@
+ 	dst->q = sh2->q;
+ 	dst->m = sh2->m;
+ 	dst->delay_slot = sh2->delay_slot;
++	dst->in_slot = sh2->in_slot;
+ 	mars->saved_sh2_state = 1;
+ }
+ 
+@@ -191,6 +192,7 @@
+ 		sh2->q = src->q;
+ 		sh2->m = src->m;
+ 		sh2->delay_slot = src->delay_slot;
++		sh2->in_slot = src->in_slot;
+ 	}
+ }
+ 

@@ -1,0 +1,26 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] SH-2 reset empties the prefetch buffer
+
+BlastEm's own fix (retrodev.com/repos/blastem, 94c025a492d3, Michael Pavone,
+2026-12-01: "Fix SH2 reset when prefetch buffer is not already empty. Fixes
+regression in 32X support in non-x86 builds").
+
+sh2_reset set the registers and read the reset vectors, but left
+prefetch_full as it was. This BlastEm is built with CPU=ps5, so the SH-2s run
+in the generated interpreter, which keeps a prefetched instruction: when the
+68000 reset the SH-2s after they had run (a game resetting them itself, or the
+console reset), the first instruction after the reset could be the stale one
+from before it. At power-on the context is new and zeroed, so games start as
+they should.
+
+---
+--- a/sh2.cpu
++++ b/sh2.cpu
+@@ -238,6 +238,7 @@
+ 	sh2_disperse_sr
+ 	vbr = 0
+ 	sleeping = 0
++	prefetch_full = 0
+ 	ocall periph_reset
+ 	sh2_vector_read 0
+ 	pc = scratch1 - 2

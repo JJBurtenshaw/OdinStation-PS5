@@ -1,0 +1,47 @@
+Sega CD: only a DTTRG write starts a CDC transfer, so DSR survives DTACK
+
+The gate array cleared EDT and DSR after any CDC register write made while
+DTBSY was clear, taking that as a new transfer. A DTACK write in the middle
+of a transfer (the BIOS's CDCACK, between CDCREAD and CDCTRN) then threw away
+the word waiting in the host register; the transfer, paused for that word,
+never set DSR again, and CDCTRN failed on every sector. Tomcat Alley reads
+its first sector of each stream that way and stayed on a black screen after
+the Sega logo. Only a write to DTTRG clears them now.
+
+--- a/segacd.c
++++ b/segacd.c
+@@ -915,15 +915,23 @@
+ 		cd->cdc_dst_low = 0;
+ 		break;
+ 	}
+-	case GA_CDC_REG_DATA:
++	case GA_CDC_REG_DATA: {
+ 		cdd_run(cd, m68k->cycles);
+ 		dprintf("CDC write %X: %X @ %u\n", cd->cdc.ar, value, m68k->cycles);
+-		if (cd->cdc.ar == 6) {
++		//the register written (AR moves on to the next one once it is)
++		uint8_t written = cd->cdc.ar;
++		if (written == 6) {
+ 			//this next bit needs hardware confirmation
+ 			cd->cdc_dst_low = 0;
+ 		}
+ 		lc8951_reg_write(&cd->cdc, value);
+-		if (!lc8951_dtbsy_state(&cd->cdc)) {
++		//Only a write to DTTRG starts a transfer. Any other register written while
++		//one is under way (DTBSY clear) - DTACK, as the BIOS's CDCACK does between
++		//CDCREAD and CDCTRN - must leave EDT and DSR alone: clearing DSR there threw
++		//away the word waiting in the host register, and with the transfer paused
++		//for it nothing ever set DSR again, so CDCTRN gave up on every sector
++		//(Tomcat Alley stayed on a black screen after the Sega logo).
++		if (written == 6 && !lc8951_dtbsy_state(&cd->cdc)) {
+ 			//new transfer has started, this clears EDT
+ 			cd->gate_array[GA_CDC_CTRL] &= ~BIT_EDT;
+ 			//DSR does not seem to be cleared on hardware
+@@ -933,6 +941,7 @@
+ 		}
+ 		calculate_target_cycle(m68k);
+ 		break;
++	}
+ 	case GA_CDC_HOST_DATA:
+ 		//writes to this register have the same side effects as reads
+ 		sub_gate_read16(address, vcontext);

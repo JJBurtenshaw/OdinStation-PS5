@@ -1,0 +1,95 @@
+# SwanStationPS5 - cloud build: the PS5 app and the disc daemon payload.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Download the results from the run's page, under Artifacts:
+#   <title id>                   <title id>.zip, the app folder as the releases carry it
+#   SwanStationPS5-DiscDaemon    SwanStationPS5-DiscDaemon.elf, the payload to send to the console's ELF loader
+#                                (port 9021); see payload/discd.c
+
+name: Build SwanStationPS5
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ps5:
+    name: PS5 app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180  # StereoStation builds MAME
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.deps/ccache
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      # Every Station repository holds every system; make builds StubStation unless SYSTEM says otherwise.
+      - name: Pick this repository's system
+        run: |
+          case "${GITHUB_REPOSITORY#*/}" in
+            MegaStation*) system=md ;; CycleStation*) system=snes ;; TurboStation*) system=pce ;;
+            RedStation*) system=vb ;; StereoStation*) system=stereo ;; YmirStation*) system=saturn ;;
+            *) system=stub ;;
+          esac
+          echo "SYSTEM=$system" >> "$GITHUB_ENV"
+          echo "Building SYSTEM=$system"
+      # SwanStation is the PS5 emulator.
+      - name: Fetch submodules
+        run: |
+          git submodule update --init --recursive --depth=1 third_party/rcheevos
+          git submodule update --init --depth=1 third_party/swanstation
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-18 lld-18 llvm-18 make ninja-build ccache \
+            pkg-config tar unzip wget curl cmake git python3 python3-venv zstd
+
+      - name: Restore downloaded SDK and libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            .deps/native
+            .deps/pacbrew
+            .deps/lapy
+          key: deps-${{ runner.os }}-${{ hashFiles('tools/setup-*-dependencies.sh', 'tools/build-lapy-helper.py') }}
+
+      # The payload first: it takes seconds, and if it fails nobody waits for the app to build to find out.
+      - name: Build the disc daemon payload
+        run: make disc-daemon
+
+      - name: Build
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_TOKEN || github.token }} # DEPS_TOKEN: reads Station-deps's copy of the RADV release
+        # build-one.sh: the emulator core's source at the commit the app is tested on, then make, as on the PC
+        run: bash tools/station/build-one.sh
+
+      # The app's folder is dist/<its title id>, which differs from one Station app to the next.
+      - name: Find the app folder
+        run: |
+          eboot=$(ls dist/*/eboot.bin | head -n 1)
+          echo "APP_ID=$(basename "$(dirname "$eboot")")" >> "$GITHUB_ENV"
+
+      - name: Check system module imports
+        run: python3 tools/check-imports.py "dist/$APP_ID/eboot.bin"
+
+      # make writes dist/<title id>.zip, the app folder alone, as the releases carry it.
+      - name: Upload the app zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_ID }}
+          path: dist/${{ env.APP_ID }}.zip
+          if-no-files-found: error
+
+      - name: Upload the disc daemon payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: SwanStationPS5-DiscDaemon
+          path: dist/SwanStationPS5-DiscDaemon.elf
+          if-no-files-found: error

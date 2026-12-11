@@ -1,0 +1,39 @@
+# ps5-native-app-boilerplate - Generated and local-only file exclusions.
+# Copyright (C) 2026 BlackBearReloaded
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+.local/
+.deps/
+.env
+__pycache__/
+*.pyc
+build/
+dist/
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+*.elf
+*.self
+*.sprx
+*.prx
+*.pkg
+
+# SwanStationPS5
+.ref/
+
+# Claude Code notes (local only)
+CLAUDE.md
+.claude/
+
+# YmirStation: made by the build or beside it
+# The picture lists the build makes for each system (tools/station/build-one.sh; tools/station/backup-deps.sh keeps them)
+assets/*-bezels-index.txt
+assets/*-boxarts-index.txt
+assets/*-snaps-index.txt
+assets/*-titles-index.txt
+third_party/cereal/
+ymirstation-kit/

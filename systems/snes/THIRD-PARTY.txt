@@ -1,0 +1,50 @@
+CycleStation-PS5 by JJBurtenshaw - a cycle-accurate Super Nintendo / Super Famicom emulator for PS5
+GNU General Public License v3 or later.
+
+CycleStation is bsnes, the Super Nintendo emulator by Near and its contributors, with the interface of SwanStationPS5
+(by AngelXex, https://github.com/darkxex/SwanStationPS5), as YmirStation, TurboStation and MegaStation share it.
+SwanStationPS5's licence: LICENSE-SwanStationPS5.txt (GPL v3 or later).
+
+CycleStation contains, built into eboot.bin:
+
+bsnes (Super Nintendo / Super Famicom emulator, by Near (byuu) and its contributors), as bsnes-emu/bsnes tracks it,
+  with its libretro core; one change: its libretro front end finds coprocessor firmware in the BIOS folder, as bsnes's
+  own front end does (tools/bsnes-libretro-firmware.patch)
+  GNU GPL v3 or later - LICENSE-bsnes.txt, LICENSE-bsnes-GPLv3.txt
+  https://github.com/bsnes-emu/bsnes
+  with: libco and nall (ISC License, LICENSE-bsnes.txt), SameBoy (Game Boy emulation for the Super Game Boy, by Lior
+  Halphon, MIT License), LZMA SDK (public domain)
+
+RADV, Mesa's Vulkan driver for AMD GPUs (PS5 port by Mihawk-99)
+  MIT License
+  https://gitlab.freedesktop.org/mesa/mesa
+
+libnfs (NFS client, games on NFS servers)
+  LGPL-2.1-or-later (protocol files BSD-2-Clause), used under GPL-3.0: the sources are in third_party/libnfs
+  https://github.com/sahlberg/libnfs - console configuration and fixes from
+  https://github.com/tutifrutas/SwanStationPS5 (from PS5SX2, https://github.com/Swordpdf/PS5SX2)
+
+rcheevos (RetroAchievements)
+  MIT License - LICENSE-rcheevos.txt
+  https://github.com/RetroAchievements/rcheevos
+
+SDL 2 - zlib License - https://www.libsdl.org
+Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
+  Roboto, Noto Sans JP, IBM Plex Mono;
+  Tabler Icons - MIT License
+The themes' fonts (assets/fonts/LICENSE-cyclestation-fonts.txt): Rubik (as CycleStation Super Nintendo), Nunito
+  (as CycleStation Super Famicom), Lexend (as CycleStation Mode 7), Barlow (as CycleStation Satellaview) - SIL Open
+  Font License 1.1
+CycleStation's logo (sce_sys/icon0.png, systems/snes/art/) and home screen background (pic0.dds, pic1.dds): made with
+  AI image generation (put together by tools/make-station-art.py)
+3D case model: "Hypnagogia Boundless Dreams Jewel Case" by sodaraptor, CC BY 4.0
+  (https://sketchfab.com/3d-models/hypnagogia-boundless-dreams-jewel-case-20e4780167b6441fb364060c79870378),
+  its printing replaced with CycleStation's own art
+dlmalloc (Doug Lea) - public domain (CC0)
+miniz - MIT License - https://github.com/richgel999/miniz
+QR Code generator (Nayuki) - MIT License - https://github.com/nayuki/QR-Code-generator
+stb_image, stb_truetype (Sean Barrett) - public domain / MIT
+Lapy helper - MIT License - Lapy-MIT.txt
+libcurl, OpenSSL, libpsl, zstd, libsamplerate (PacBrew packages) - each under its own permissive licence
+
+No BIOS, game, key or copyrighted data is included.

@@ -1,0 +1,8 @@
+# RedStation's own details, read by tools/make-station-art.py and tools/make-ymirstation-case-textures.py --system vb
+name=RedStation
+title_id=PPSA98647
+label=VB
+credit1=RedStation-PS5 by JJBurtenshaw
+credit2=the Station interface by AngelXex
+logo=redstation-logo.png
+accent=#e0201c

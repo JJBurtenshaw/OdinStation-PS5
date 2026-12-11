@@ -1,0 +1,71 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] CPU DSL: the run loop follows a cycle deduction and stops on should_return
+
+The generated m68k_execute loops while context->cycles < target_cycle, the
+target a local copy, and never looked at should_return:
+
+- genesis.c takes a deduction off every cycle count before they reach
+  UINT32_MAX (every ~80 s of emulation); when that happens in a sync made from
+  inside the loop (a Sega CD's main CPU, ~4000 frames in), the counter dropped
+  by ~4.2 billion and the loop ran until it climbed back: ~80 s of emulation
+  inside one retro_run. The loop now takes off its target what its counter
+  lost.
+- A handler that sets should_return wants the CPU stopped now (the Sega CD's
+  sub CPU pausing on word RAM it doesn't have, or reaching its sync point);
+  the x86 recompiler returns at once, the loop ran on to its target. It stops
+  after the instruction now; whoever runs the CPU clears the flag.
+
+---
+--- a/cpu_dsl.py
++++ b/cpu_dsl.py
+@@ -1485,6 +1485,17 @@
+ 		ret += f'\n\t{params[2]} = ({params[2]} & ~{mask}) | ({dst} & {mask});'
+ 	return ret
+ 	
++#The cycle counter only goes forward while instructions run; it goes back when the system takes a deduction off every
++#cycle count (genesis.c adjusts them all before they reach UINT32_MAX, every 80 seconds or so of a Mega Drive). The
++#target this function was called with is a local copy and was not adjusted with them: without this the loop would run
++#until the counter climbed all the way back to it, some 80 seconds of emulation inside one call.
++#A memory handler that sets should_return wants the CPU to stop now (the Sega CD's sub CPU writing word RAM it doesn't
++#have pauses there until the main CPU hands it over); the x86 recompiler returns at once, this loop went on to its
++#target. It stops after the instruction now; whoever runs the CPU clears it (genesis.c's loop for the main CPU, which
++#counts on it to end a frame; scd_run for the sub CPU).
++SHOULD_RETURN_CHECK = '\n\tif (context->should_return) { break; }'
++CYCLE_DEDUCTION_CHECK = '\n\tif (context->cycles < loop_cycles__) { target_cycle -= loop_cycles__ - context->cycles; }'
++
+ def _updateSyncCImpl(prog, params):
+ 	ret = ''
+ 	if prog.needFlagDisperse:
+@@ -2742,6 +2753,7 @@
+ 					bodyPieces.append('\n\tif (context->breakpoints) {')
+ 					bodyPieces.append('\n\t\twhile (context->cycles < target_cycle)')
+ 					bodyPieces.append('\n\t\t{')
++					bodyPieces.append('\n\t\t\tuint32_t loop_cycles__ = context->cycles;')
+ 					if self.interrupt in self.subroutines:
+ 						bodyPieces.append('\n\t\t\tif (context->cycles >= context->sync_cycle) {')
+ 						bodyPieces.append(f'\n\t\t\t\t{self.sync_cycle}(context, target_cycle);')
+@@ -2760,10 +2772,14 @@
+ 					bodyPieces.append('\n\t\t\t}')
+ 					self.meta = {}
+ 					self.subroutines[self.body].inline(self, [], bodyPieces, 'c', None)
++					bodyPieces.append(CYCLE_DEDUCTION_CHECK)
++					if self.regs.isReg('should_return'):
++						bodyPieces.append(SHOULD_RETURN_CHECK)
+ 					bodyPieces.append('\n\t}')
+ 					bodyPieces.append('\n\t} else {')
+ 				bodyPieces.append('\n\twhile (context->cycles < target_cycle)')
+ 				bodyPieces.append('\n\t{')
++				bodyPieces.append('\n\tuint32_t loop_cycles__ = context->cycles;')
+ 				if self.interrupt in self.subroutines:
+ 					bodyPieces.append('\n\t\tif (context->cycles >= context->sync_cycle) {')
+ 					bodyPieces.append(f'\n\t\t\t{self.sync_cycle}(context, target_cycle);')
+@@ -2772,6 +2788,9 @@
+ 					self.subroutines[self.interrupt].inline(self, [], bodyPieces, 'c', None)
+ 				self.meta = {}
+ 				self.subroutines[self.body].inline(self, [], bodyPieces, 'c', None)
++				bodyPieces.append(CYCLE_DEDUCTION_CHECK)
++				if self.regs.isReg('should_return'):
++					bodyPieces.append(SHOULD_RETURN_CHECK)
+ 				for name in self.declaredLocals:
+ 					pieces.append(f'\n\tuint{self.declaredLocals[name]}_t {name};')
+ 				for size in self.temp:

@@ -1,0 +1,3 @@
+Frame Pacing 50 Hz (Europe)
+fps=50
+A StubStation pacing test: a European game's rate (PAL). The white bar should sweep without a stutter and one green box light at a time.

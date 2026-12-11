@@ -1,0 +1,9 @@
+# StubStation's own details, read by tools/make-station-art.py and tools/make-ymirstation-case-textures.py --system stub
+# (tools/new-station.py writes one for a new system)
+name=StubStation
+title_id=PPSA98644
+label=STUB
+credit1=StubStation-PS5 by JJBurtenshaw
+credit2=a test build - interface by AngelXex
+logo=station-logo.png
+accent=#4fa3ff

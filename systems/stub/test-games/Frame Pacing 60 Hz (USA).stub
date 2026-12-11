@@ -1,0 +1,3 @@
+Frame Pacing 60 Hz (USA)
+fps=60
+A StubStation pacing test: exactly 60. The white bar should sweep without a stutter and one green box light at a time.

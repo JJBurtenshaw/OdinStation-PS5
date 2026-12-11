@@ -1,0 +1,38 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] backend: a byte written through a pointer doesn't call the handler too
+
+The interpreter's map write for bytes wrote through the chunk's pointer and
+then fell through to its handler as well when the chunk had MMAP_FUNC_NULL (a
+handler meant only for when the pointer is NULL); the word writes return. For
+the Sega CD's sub CPU every byte it wrote to its own word RAM also ran
+word_ram_2M_write8, which paused it as if the RAM were the main CPU's: the
+Model 2 BIOSes hung at CHECKING DISC. The x86 recompiler emits its own memory
+code and never had this.
+
+---
+--- a/backend.c
++++ b/backend.c
+@@ -452,6 +452,7 @@
+ 				offset ^= 1;
+ 			}
+ 			base[offset] = value;
++			return;
+ 		}
+ 	}
+ 	if ((!(chunk->flags & MMAP_WRITE) || (chunk->flags & MMAP_FUNC_NULL)) && chunk->write_8) {
+@@ -500,6 +501,7 @@
+ 				offset ^= 1;
+ 			}
+ 			base[offset] = value;
++			return;
+ 		}
+ 	}
+ 	if ((!(chunk->flags & MMAP_WRITE) || (chunk->flags & MMAP_FUNC_NULL)) && chunk->write_8) {
+@@ -831,6 +833,7 @@
+ 				offset ^= 1;
+ 			}
+ 			base[offset] = value;
++			return;
+ 		}
+ 	}
+ 	if ((!(chunk->flags & MMAP_WRITE) || (chunk->flags & MMAP_FUNC_NULL)) && chunk->write_8) {

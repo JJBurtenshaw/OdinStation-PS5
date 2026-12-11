@@ -1,0 +1,229 @@
+diff --git a/libblastem.c b/libblastem.c
+index 61adfe6..3fa4332 100644
+--- a/libblastem.c
++++ b/libblastem.c
+@@ -482,9 +482,11 @@ static void publish_core_options(retro_environment_t re)
+ }
+ 
+ static retro_environment_t retro_environment;
++static void disc_control_publish(retro_environment_t re);
+ RETRO_API void retro_set_environment(retro_environment_t re)
+ {
+ 	retro_environment = re;
++	disc_control_publish(re);
+ #	define input_descriptor_macro(pad_num) \
+ 		{ pad_num, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,  "D-Pad Left" }, \
+ 		{ pad_num, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" }, \
+@@ -1103,6 +1105,7 @@ static void release_media(void)
+ /* Loads a game. */
+ static system_type stype;
+ static bool load_game(const struct retro_game_info *game);
++static char *disc_list_setup(const char *path);
+ RETRO_API bool retro_load_game(const struct retro_game_info *game)
+ {
+ 	last_warning[0] = 0;
+@@ -1149,7 +1152,7 @@ static bool load_game(const struct retro_game_info *game)
+ 		memcpy(media.buffer, game->data, game->size);
+ 		media.size = game->size;
+ 	} else {
+-		load_media((char *)game->path, &media, &stype);
++		load_media(disc_list_setup(game->path), &media, &stype);
+ 	}
+ 	//Same precedence as blastem.c: an explicit choice wins over whatever load_media()
+ 	//worked out, and detection only runs when nothing has been decided yet.
+@@ -1916,3 +1919,195 @@ char *read_bundled_file(char *name, uint32_t *sizeret)
+ 	memcpy(ret, data, *sizeret + 1);
+ 	return ret;
+ }
++
++//Multi-disc games: an .m3u lists the discs, and the frontend changes them through
++//the disk control interface. The tray is the CD drive's: open, the drive reports
++//its door open and refuses to read; closed again, it has no TOC until the BIOS
++//asks for one, as after power on, so the new disc is read from the start.
++#define MAX_DISCS 16
++static char *disc_paths[MAX_DISCS];
++static unsigned disc_count, disc_index, disc_initial;
++static uint8_t disc_tray_open;
++
++static void disc_list_clear(void)
++{
++	for (unsigned i = 0; i < disc_count; i++)
++	{
++		free(disc_paths[i]);
++		disc_paths[i] = NULL;
++	}
++	disc_count = disc_index = 0;
++	disc_tray_open = 0;
++}
++
++static uint8_t is_m3u(const char *path)
++{
++	size_t n = strlen(path);
++	return n > 4 && !strcasecmp(path + n - 4, ".m3u");
++}
++
++//The disc to load for `path`: itself, or the chosen one of an .m3u's
++static char *disc_list_setup(const char *path)
++{
++	disc_list_clear();
++	if (!is_m3u(path)) {
++		disc_paths[disc_count++] = strdup(path);
++		return disc_paths[0];
++	}
++	FILE *f = fopen(path, "r");
++	char *dir = path_dirname(path);
++	char line[4096];
++	while (f && disc_count < MAX_DISCS && fgets(line, sizeof(line), f))
++	{
++		size_t n = strcspn(line, "\r\n");
++		line[n] = 0;
++		char *start = line;
++		while (*start == ' ' || *start == '\t') {
++			start++;
++		}
++		if (!*start || *start == '#') {
++			continue;
++		}
++		if (start[0] == '/' || !dir) {
++			disc_paths[disc_count++] = strdup(start);
++		} else {
++			size_t len = strlen(dir) + 1 + strlen(start) + 1;
++			char *full = malloc(len);
++			snprintf(full, len, "%s/%s", dir, start);
++			disc_paths[disc_count++] = full;
++		}
++	}
++	if (f) {
++		fclose(f);
++	}
++	free(dir);
++	if (!disc_count) {
++		disc_paths[disc_count++] = strdup(path); //nothing listed: let load_media say what it is
++	}
++	disc_index = disc_initial < disc_count ? disc_initial : 0;
++	disc_initial = 0;
++	return disc_paths[disc_index];
++}
++
++static segacd_context *disc_drive(void)
++{
++	if (!current_system || (stype != SYSTEM_SEGACD && stype != SYSTEM_32XCD)) {
++		return NULL;
++	}
++	return ((genesis_context *)current_system)->expansion;
++}
++
++static bool disc_set_eject_state(bool ejected)
++{
++	segacd_context *cd = disc_drive();
++	if (!cd) {
++		return false;
++	}
++	if (ejected == (bool)disc_tray_open) {
++		return true;
++	}
++	disc_tray_open = ejected;
++	cd->cdd.seeking = 0;
++	cd->cdd.toc_valid = 0;
++	cd->cdd.head_pba = 0;
++	cd->cdd.status = ejected ? DS_DOOR_OPEN : DS_STOP;
++	return true;
++}
++
++static bool disc_get_eject_state(void)
++{
++	return disc_tray_open;
++}
++
++static unsigned disc_get_image_index(void)
++{
++	return disc_index;
++}
++
++static unsigned disc_get_num_images(void)
++{
++	return disc_count;
++}
++
++static bool disc_set_image_index(unsigned index)
++{
++	if (index == disc_index) {
++		return true;
++	}
++	segacd_context *cd = disc_drive();
++	if (!cd || !disc_tray_open || index >= disc_count || cd->cdd.media != &media) {
++		return false;
++	}
++	system_media next;
++	memset(&next, 0, sizeof(next));
++	if (!load_media(disc_paths[index], &next, NULL) || next.type != MEDIA_CDROM) {
++		cdimage_free(&next);
++		free(next.dir);
++		free(next.name);
++		free(next.extension);
++		return false;
++	}
++	system_media old = media;
++	media = next; //the drive and the Sega CD point at this one
++	cdimage_free(&old);
++	free(old.dir);
++	free(old.name);
++	free(old.extension);
++	disc_index = index;
++	return true;
++}
++
++static bool disc_replace_image_index(unsigned index, const struct retro_game_info *info)
++{
++	return false;
++}
++
++static bool disc_add_image_index(void)
++{
++	return false;
++}
++
++static bool disc_set_initial_image(unsigned index, const char *path)
++{
++	disc_initial = index;
++	return true;
++}
++
++static bool disc_get_image_path(unsigned index, char *path, size_t len)
++{
++	if (index >= disc_count || !len) {
++		return false;
++	}
++	snprintf(path, len, "%s", disc_paths[index]);
++	return true;
++}
++
++static bool disc_get_image_label(unsigned index, char *label, size_t len)
++{
++	if (index >= disc_count || !len) {
++		return false;
++	}
++	char *name = basename_no_extension(disc_paths[index]);
++	snprintf(label, len, "%s", name ? name : "");
++	free(name);
++	return true;
++}
++
++static void disc_control_publish(retro_environment_t re)
++{
++	static struct retro_disk_control_ext_callback ext = {
++		disc_set_eject_state, disc_get_eject_state, disc_get_image_index, disc_set_image_index,
++		disc_get_num_images, disc_replace_image_index, disc_add_image_index, disc_set_initial_image,
++		disc_get_image_path, disc_get_image_label
++	};
++	unsigned version = 0;
++	if (re(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1) {
++		re(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &ext);
++	} else {
++		static struct retro_disk_control_callback basic = {
++			disc_set_eject_state, disc_get_eject_state, disc_get_image_index, disc_set_image_index,
++			disc_get_num_images, disc_replace_image_index, disc_add_image_index
++		};
++		re(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, &basic);
++	}
++}

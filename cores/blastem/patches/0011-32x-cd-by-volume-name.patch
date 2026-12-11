@@ -1,0 +1,77 @@
+From: JJBurtenshaw <jonburtenshaw@gmail.com>
+Subject: [PATCH] A Sega CD disc with "32X" in its volume name is a 32X CD
+
+BlastEm took a disc for a 32X CD only when its header's system name was
+"SEGA 32X". Surgical Strike's (the 32X CD version, released in Brazil) says
+"SEGA GENESIS", so it ran as a Sega CD game with no 32X: past the license
+screen it turned on a 32X that wasn't there, and stopped. Its volume name,
+"S_STRIKE32X", says what it is: a SEGADISCSYSTEM disc with "32X" in its volume
+name (0x10, 11 characters) is now a 32X CD too, in every place a disc's system
+is decided (CHD, cue, toc and the header check).
+
+---
+--- a/system.c
++++ b/system.c
+@@ -182,6 +182,26 @@
+ 	return filesize >= offset+len && !memcmp(str, buffer + offset, len);
+ }
+ 
++//A 32X CD: "SEGA 32X" as its system name, as nearly all of them have; or "32X" in its volume name (0x10, 11
++//characters) on a Sega CD disc, for the few whose system name says otherwise (Surgical Strike: "SEGA GENESIS",
++//volume "S_STRIKE32X")
++static uint8_t is_32x_disc(uint8_t *buffer, uint32_t size)
++{
++	if (safe_cmp("SEGA 32X", 0x100, buffer, size)) {
++		return 1;
++	}
++	if (!safe_cmp("SEGADISCSYSTEM", 0, buffer, size) || size < 0x1B) {
++		return 0;
++	}
++	for (int i = 0x10; i + 3 <= 0x1B; i++)
++	{
++		if (buffer[i] == '3' && buffer[i + 1] == '2' && buffer[i + 2] == 'X') {
++			return 1;
++		}
++	}
++	return 0;
++}
++
+ uint32_t load_media(char * filename, system_media *dst, system_type *stype)
+ {
+ 	uint8_t header[10];
+@@ -225,7 +245,7 @@
+ 		if (stype) {
+ 			//Same test the cue and toc paths use, against the first sector of
+ 			//the first data track that parse_chd() left in the buffer.
+-			if (safe_cmp("SEGA 32X", 0x100, dst->buffer, dst->size)) {
++			if (is_32x_disc(dst->buffer, dst->size)) {
+ 				*stype = SYSTEM_32XCD;
+ 			} else {
+ 				*stype = SYSTEM_SEGACD;
+@@ -309,7 +329,7 @@
+ 		if (parse_cue(dst)) {
+ 			ret = dst->size;
+ 			if (stype) {
+-				if (safe_cmp("SEGA 32X", 0x100, dst->buffer, dst->size)) {
++				if (is_32x_disc(dst->buffer, dst->size)) {
+ 					*stype = SYSTEM_32XCD;
+ 				} else {
+ 					*stype = SYSTEM_SEGACD;
+@@ -320,7 +340,7 @@
+ 		if (parse_toc(dst)) {
+ 			ret = dst->size;
+ 			if (stype) {
+-				if (safe_cmp("SEGA 32X", 0x100, dst->buffer, dst->size)) {
++				if (is_32x_disc(dst->buffer, dst->size)) {
+ 					*stype = SYSTEM_32XCD;
+ 				} else {
+ 					*stype = SYSTEM_SEGACD;
+@@ -361,7 +381,7 @@
+ 	if (safe_cmp("SEGA", 0x100, media->buffer, media->size)) {
+ 		//TODO: support other bootable identifiers
+ 		if (safe_cmp("SEGADISCSYSTEM", 0, media->buffer, media->size)) {
+-			if (safe_cmp(" 32X", 0x104, media->buffer, media->size)) {
++			if (is_32x_disc(media->buffer, media->size)) {
+ 				return SYSTEM_32XCD;
+ 			}
+ 			return SYSTEM_SEGACD;

@@ -1,0 +1,56 @@
+--- a/bsnes/target-libretro/libretro.cpp
++++ b/bsnes/target-libretro/libretro.cpp
+@@ -771,6 +771,7 @@
+ {
+ 	program->save();
+ 	emulator->unload();
++	finish_save(); // CycleStation: the save unloading writes again (program.cpp)
+ }
+ 
+ RETRO_API unsigned retro_get_region()
+--- a/bsnes/target-libretro/program.cpp
++++ b/bsnes/target-libretro/program.cpp
+@@ -103,10 +103,31 @@
+ 	delete emulator;
+ }
+ 
++// CycleStation: the battery save is written aside (<game>.sav.tmp) and renamed over the old one, so a console losing
++// power while it's written leaves the last save whole; and when the game hasn't changed it, the copy is dropped and
++// nothing on the disk changes (retro_run saves every 5 seconds)
++static string pending_save;
++
++static void finish_save()
++{
++	if(!pending_save) return;
++	string written = {pending_save, ".tmp"};
++	if(!file::exists(written)) return;
++	auto now = file::read(written);
++	auto before = file::read(pending_save);
++	if(file::exists(pending_save) && now.size() == before.size() && !memcmp(now.data(), before.data(), now.size()))
++		file::remove(written);
++	else
++		file::move(written, pending_save);
++	pending_save = "";
++}
++
+ auto Program::save() -> void
+ {
+ 	if(!emulator->loaded()) return;
++	pending_save = "";
+ 	emulator->save();
++	finish_save();
+ }
+ 
+ auto Program::open(uint id, string name, vfs::file::mode mode, bool required) -> shared_pointer<vfs::file>
+@@ -509,6 +530,11 @@
+ 		}
+ 		if (mode == vfs::file::mode::read && !file::exists(save_path) && file::exists(old_path))
+ 			return vfs::fs::file::open(old_path, mode);
++		if (mode == vfs::file::mode::write) // CycleStation: written aside, then renamed (Program::save)
++		{
++			pending_save = save_path;
++			return vfs::fs::file::open({save_path, ".tmp"}, mode);
++		}
+ 
+ 		return vfs::fs::file::open(save_path, mode);
+ 	}

@@ -1,0 +1,103 @@
+--- a/bsnes/target-libretro/program.cpp
++++ b/bsnes/target-libretro/program.cpp
+@@ -103,31 +103,59 @@
+ 	delete emulator;
+ }
+ 
+-// CycleStation: the battery save is written aside (<game>.sav.tmp) and renamed over the old one, so a console losing
+-// power while it's written leaves the last save whole; and when the game hasn't changed it, the copy is dropped and
+-// nothing on the disk changes (retro_run saves every 5 seconds)
+-static string pending_save;
++// CycleStation: the battery save, written every 5 seconds (retro_run) and when the game is closed, goes to the disk
++// only when it changed, aside (<game>.sav.tmp) and renamed over the old one, so a console losing power while it's
++// written leaves the last save whole; and on a thread of its own, so a frame never waits for the disk. The save is
++// collected in memory (SaveFile) and compared with the last one written: no file touched when it's the same (on the
++// PS5, opening, reading and comparing the files took a frame 20 ms of its CPU every 5 seconds)
++#include <thread>
++#include <vector>
++static std::thread save_writer;
++static std::vector<uint8_t> save_last;
++static string save_last_path;
++static bool save_last_known;
+ 
+ static void finish_save()
+ {
+-	if(!pending_save) return;
+-	string written = {pending_save, ".tmp"};
+-	if(!file::exists(written)) return;
+-	auto now = file::read(written);
+-	auto before = file::read(pending_save);
+-	if(file::exists(pending_save) && now.size() == before.size() && !memcmp(now.data(), before.data(), now.size()))
+-		file::remove(written);
+-	else
+-		file::move(written, pending_save);
+-	pending_save = "";
++	if(save_writer.joinable()) save_writer.join();
+ }
+ 
++static void save_commit(const string& path, const std::vector<uint8_t>& bytes)
++{
++	if(save_last_known && save_last_path == path && save_last == bytes) return;
++	save_last_known = true;
++	save_last_path = path;
++	save_last = bytes;
++	finish_save();
++	save_writer = std::thread([path = string(path), bytes]() {
++		string written = {path, ".tmp"};
++		FILE* fp = fopen((const char*)written, "wb");
++		if(!fp) return;
++		const bool whole = fwrite(bytes.data(), 1, bytes.size(), fp) == bytes.size();
++		if(fclose(fp) == 0 && whole) file::move(written, path);
++	});
++}
++
++struct SaveFile : vfs::file {
++	string path;
++	std::vector<uint8_t> bytes;
++	uintmax pos = 0;
++	SaveFile(const string& p) : path(p) {}
++	~SaveFile() override { save_commit(path, bytes); }
++	auto size() const -> uintmax override { return bytes.size(); }
++	auto offset() const -> uintmax override { return pos; }
++	auto seek(intmax offset, index mode) -> void override { pos = mode == index::absolute ? offset : pos + offset; }
++	auto read() -> uint8_t override { return pos < bytes.size() ? bytes[pos++] : 0; }
++	auto write(uint8_t data) -> void override {
++		if(pos >= bytes.size()) bytes.resize(pos + 1);
++		bytes[pos++] = data;
++	}
++};
++
+ auto Program::save() -> void
+ {
+ 	if(!emulator->loaded()) return;
+-	pending_save = "";
+ 	emulator->save();
+-	finish_save();
+ }
+ 
+ auto Program::open(uint id, string name, vfs::file::mode mode, bool required) -> shared_pointer<vfs::file>
+@@ -532,11 +560,8 @@
+ 		}
+ 		if (mode == vfs::file::mode::read && !file::exists(save_path) && file::exists(old_path))
+ 			return vfs::fs::file::open(old_path, mode);
+-		if (mode == vfs::file::mode::write) // CycleStation: written aside, then renamed (Program::save)
+-		{
+-			pending_save = save_path;
+-			return vfs::fs::file::open({save_path, ".tmp"}, mode);
+-		}
++		if (mode == vfs::file::mode::write) // CycleStation: collected, compared, written aside on a thread (SaveFile)
++			return shared_pointer<vfs::file>{new SaveFile(save_path)};
+ 
+ 		return vfs::fs::file::open(save_path, mode);
+ 	}
+--- a/bsnes/target-libretro/libretro.cpp
++++ b/bsnes/target-libretro/libretro.cpp
+@@ -771,7 +771,7 @@
+ {
+ 	program->save();
+ 	emulator->unload();
+-	finish_save(); // CycleStation: the save unloading writes again (program.cpp)
++	finish_save(); // CycleStation: the save unloading writes, on its thread: waited for (program.cpp)
+ }
+ 
+ RETRO_API unsigned retro_get_region()
