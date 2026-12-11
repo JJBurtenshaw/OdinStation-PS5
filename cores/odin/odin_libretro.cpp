@@ -56,6 +56,11 @@ void say(enum retro_log_level level, const char *format, ...)
 		log_cb(level, "[odin] %s\n", text);
 	else
 		std::fprintf(stderr, "[odin] %s\n", text);
+	/* an error also goes on screen: the Station host shows the first one as the reason a game didn't start */
+	if (level == RETRO_LOG_ERROR && environ_cb) {
+		retro_message message{ text, 300 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
 }
 
 /* The pins every Gaelco 3D cabinet has (Odin's gaelco3d_play.cpp): coin, SERVICE and TEST, Speed Up's elsewhere */
@@ -357,7 +362,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	odin::RomFiles files(folder_of(info->path), system);
 	for (const odin::RomFiles::File &file : list.missing(files, name))
-		say(RETRO_LOG_ERROR, "%s: missing %s (set %s)", name.c_str(), file.name.c_str(), file.set_of(name).c_str());
+		say(RETRO_LOG_ERROR, "%s is missing %s (from the set %s.zip)", name.c_str(), file.name.c_str(), file.set_of(name).c_str());
 	std::optional<Game> game = list.load_game(files, name);
 	if (!game) {
 		say(RETRO_LOG_ERROR, "%s: its files aren't all there", name.c_str());

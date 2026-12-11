@@ -414,6 +414,7 @@ size_t odin_retro_get_memory_size(unsigned);
 void odin_retro_cheat_reset(void);
 void odin_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi ODIN = CORE_API("Odin", odin_);
+static char odin_core_message[256]; /* why the core refused a game (a missing file...): host_load shows it */
 #define APP_CORE (&ODIN)
 #elif defined(STATION_MD)
 /* MegaStation: BlastEm, the Mega Drive / Genesis and Sega CD emulator (tools/build-blastem.sh), its libretro core
@@ -2698,6 +2699,10 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
             return true;
         }
 #endif
+#if defined(STATION_ODIN)
+        if (msg && msg[0] && !loaded && !odin_core_message[0]) /* Odin's first reason for refusing a game: host_load shows it */
+            str_copy(odin_core_message, sizeof(odin_core_message), msg);
+#endif
 #if defined(STATION_MD)
         if (msg && msg[0] && !loaded) /* BlastEm says why it refused a game: host_load shows it */
         {
@@ -3759,6 +3764,8 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
     static char unzipped[SwanStationPS5_PATH_MAX];
 #if defined(STATION_STEREO)
     if (!str_icmp(path_ext(game_path), "zip") && !stereo_arcade(game_path))
+#elif defined(STATION_ODIN)
+    if (false) /* a MAME set: Odin opens the zip itself (and its shared sets beside it), by the game list's CRCs */
 #else
     if (!str_icmp(path_ext(game_path), "zip"))
 #endif
@@ -3892,11 +3899,18 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #endif
     sbi_missing = false;
     core_stopped = false;
+#if defined(STATION_ODIN)
+    odin_core_message[0] = '\0';
+#endif
     if (!core->load_game(&info))
     {
         snprintf(error, error_size, "%s",
                  sbi_missing ? "This game has libcrypt protection: put its .sbi file next to the disc."
                              : "The core could not load this game.");
+#if defined(STATION_ODIN)
+        if (odin_core_message[0])
+            snprintf(error, error_size, "%s", odin_core_message);
+#endif
 #if defined(STATION_MD)
         if (md_core_message[0])
             snprintf(error, error_size, "%s", md_core_message);
