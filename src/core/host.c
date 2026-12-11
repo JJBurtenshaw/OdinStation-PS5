@@ -388,6 +388,33 @@ void gg_retro_cheat_reset(void);
 void gg_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi GEARGRAFX = CORE_API("Geargrafx", gg_);
 #define APP_CORE (&GEARGRAFX)
+#elif defined(STATION_ODIN)
+/* OdinStation: Odin, the SEGA Hikaru and Gaelco arcade emulator (tools/build-odin.sh), through OdinStation's own
+ * libretro core for its Gaelco 3D board (cores/odin/odin_libretro.cpp), renamed odin_retro_*. The board draws its
+ * picture on the CPU: frames arrive through video_cb as XRGB8888. */
+void odin_retro_set_environment(retro_environment_t);
+void odin_retro_set_video_refresh(retro_video_refresh_t);
+void odin_retro_set_audio_sample(retro_audio_sample_t);
+void odin_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void odin_retro_set_input_poll(retro_input_poll_t);
+void odin_retro_set_input_state(retro_input_state_t);
+void odin_retro_init(void);
+void odin_retro_deinit(void);
+bool odin_retro_load_game(const struct retro_game_info *);
+void odin_retro_unload_game(void);
+void odin_retro_get_system_av_info(struct retro_system_av_info *);
+void odin_retro_set_controller_port_device(unsigned, unsigned);
+void odin_retro_run(void);
+void odin_retro_reset(void);
+size_t odin_retro_serialize_size(void);
+bool odin_retro_serialize(void *, size_t);
+bool odin_retro_unserialize(const void *, size_t);
+void *odin_retro_get_memory_data(unsigned);
+size_t odin_retro_get_memory_size(unsigned);
+void odin_retro_cheat_reset(void);
+void odin_retro_cheat_set(unsigned, bool, const char *);
+static const CoreApi ODIN = CORE_API("Odin", odin_);
+#define APP_CORE (&ODIN)
 #elif defined(STATION_MD)
 /* MegaStation: BlastEm, the Mega Drive / Genesis and Sega CD emulator (tools/build-blastem.sh), its libretro core
  * renamed md_retro_*. It draws in software (XRGB8888, through video_cb) and reads the game's files itself. */
@@ -2555,6 +2582,20 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         *(const char **)data = host_paths->bios;
         return true;
     case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY: /* where the core keeps its shader cache */
+#if defined(STATION_ODIN)
+        { /* Odin's game list, odin-games.json, is one of the app's assets (cores/odin/odin_libretro.cpp) */
+            static char odin_assets[512];
+            if (!odin_assets[0])
+            {
+                plat_asset_path(odin_assets, sizeof(odin_assets), "odin-games.json");
+                char *slash = strrchr(odin_assets, '/');
+                if (slash)
+                    *slash = '\0';
+            }
+            *(const char **)data = odin_assets;
+            return true;
+        }
+#endif
         *(const char **)data = host_paths->cache;
         return true;
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:

@@ -58,9 +58,9 @@ APP_CORE ?= stereo
 APP_PARAM ?= systems/stereo/sce_sys/param.json
 APP_SCE_SYS ?= systems/stereo/sce_sys
 else ifeq ($(SYSTEM),odin)
-# OdinStation (tools/new-station.py): the test core until its emulator is in (docs/STATION.md)
+# OdinStation: Odin (the Gaelco 3D board for now), through cores/odin/odin_libretro.cpp; APP_CORE=stub for the test core
 STATION_DEFINITIONS := STATION_SYSTEM_ODIN=1
-APP_CORE ?= stub
+APP_CORE ?= odin
 APP_PARAM ?= systems/odin/sce_sys/param.json
 APP_SCE_SYS ?= systems/odin/sce_sys
 # NEW-STATION: a new system's block goes here (tools/new-station.py writes it)
@@ -153,6 +153,25 @@ APP_ASSETS_EXCLUDE ?= sbi_files cheats-index.txt chtdb-index.txt chtdb-patches-i
 APP_ASSETS_OVERLAY ?= systems/$(SYSTEM)/assets
 APP_THIRD_PARTY ?= systems/$(SYSTEM)/THIRD-PARTY.txt
 APP_CORE_LICENSES ?= LICENSE:LICENSE-$(SYSTEM).txt
+else ifeq ($(APP_CORE),odin)
+# OdinStation: Odin's archive (tools/build-odin.sh) and, as StubStation's, no libchdr; the other systems' data left out.
+# Odin's game list (odin-games.json) is copied into systems/odin/assets by tools/build-odin.sh and goes with the art.
+SwanStationPS5_ODIN := build/odin-ps5/libodin.a
+APP_ASSETS_EXCLUDE ?= sbi_files cheats-index.txt chtdb-index.txt chtdb-patches-index.txt bezels-index.txt \
+	boxarts-index.txt snaps-index.txt titles-index.txt game-kinds.txt game-tips.txt qr-github.png \
+	saturn-bezels-index.txt saturn-boxarts-index.txt saturn-snaps-index.txt saturn-titles-index.txt \
+	pce-bezels-index.txt pce-boxarts-index.txt pce-snaps-index.txt pce-titles-index.txt \
+	pcecd-bezels-index.txt pcecd-boxarts-index.txt pcecd-snaps-index.txt pcecd-titles-index.txt \
+	sgx-bezels-index.txt sgx-boxarts-index.txt sgx-snaps-index.txt sgx-titles-index.txt \
+	md-bezels-index.txt md-boxarts-index.txt md-snaps-index.txt md-titles-index.txt \
+	mdcd-bezels-index.txt mdcd-boxarts-index.txt mdcd-snaps-index.txt mdcd-titles-index.txt \
+	32x-bezels-index.txt 32x-boxarts-index.txt 32x-snaps-index.txt 32x-titles-index.txt \
+	snes-bezels-index.txt snes-boxarts-index.txt snes-snaps-index.txt snes-titles-index.txt \
+	fonts/IBMPlexSans-400.ttf fonts/IBMPlexSans-600.ttf fonts/Fraunces-600.ttf fonts/WorkSans-400.ttf
+APP_ASSETS_OVERLAY ?= systems/odin/assets
+APP_THIRD_PARTY ?= systems/odin/THIRD-PARTY.txt
+ODIN_SOURCE ?= third_party/odin
+APP_CORE_LICENSES ?= $(ODIN_SOURCE)/LICENSE:LICENSE-Odin.txt
 else ifeq ($(APP_CORE),blastem)
 # MegaStation: BlastEm's libretro core and its libchdr (headers copied by tools/build-blastem.sh, for src/ra/chd_reader.c's
 # md_chd_*); the PS1's, the Saturn's and the PC Engine's data left out, as are the other apps' theme fonts
@@ -273,7 +292,7 @@ endif
 # Frame generation (AMD FSR 3's frame interpolation, from PS5SX2), built by tools/build-framegen.sh
 SwanStationPS5_FRAMEGEN := build/framegen-ps5/libframegen.a
 endif
-APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
+APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_ODIN) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
 APP_RUNTIME_MODULES ?=
 # fcntl: console_curl. The allocator family: ps5_heap.c (the C heap is too small). The file family: src/nfs/nfs.cpp
 # (a game on an /nfs share is read through libnfs by the scan and by the core alike).
@@ -601,6 +620,9 @@ ifeq ($(APP_CORE),ymir)
 endif
 ifeq ($(APP_CORE),geargrafx)
 	@bash tools/build-geargrafx.sh
+endif
+ifeq ($(APP_CORE),odin)
+	@bash tools/build-odin.sh
 endif
 ifeq ($(APP_CORE),blastem)
 	@bash tools/build-blastem.sh

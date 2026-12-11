@@ -1,0 +1,487 @@
+/*
+ * OdinStation - Odin's Gaelco 3D board (Radikal Bikers, Speed Up, Surf Planet, Football Power) as a libretro core, so
+ * the Station host (src/core/host.c) runs it as it runs every other app's emulator. tools/build-odin.sh builds it
+ * with Odin's machine code into one archive and renames the retro_* functions odin_retro_*.
+ *
+ * Odin is by Reda Cherif-Touil (https://github.com/Tovarichtch/Odin, GPL-3.0-or-later), in third_party/odin. This
+ * file only calls its board (machine/boards/gaelco3d), its game list (odin-games.json) and its ROM loader; the
+ * desktop program's host (SDL, its menus, its OpenGL/Vulkan renderers) is left out. The board draws its own picture
+ * on the CPU (Gaelco3d::picture, 576 x 432), as Odin does at 1x, so no GPU path is needed for these games.
+ *
+ * Not yet: Hikaru, the PowerVR board (ATV Track, Smashing Drive) and Rolling Extreme; Football Power's ball kicks
+ * (Odin's BallKick); the cabinet link; force feedback; the EEPROM/NAND settings Odin keeps in kept.bin.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <algorithm>
+#include <array>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "libretro.h"
+
+#include "odin/host/app/games.hpp"
+#include "odin/host/app/rom_files.hpp"
+#include "odin/machine/boards/gaelco3d/gaelco3d.hpp"
+
+namespace {
+
+using odin::Game;
+using odin::GameControl;
+using odin::Gaelco3d;
+using odin::PortSwitch;
+using odin::Role;
+
+retro_environment_t environ_cb;
+retro_video_refresh_t video_cb;
+retro_audio_sample_batch_t audio_batch_cb;
+retro_input_poll_t input_poll_cb;
+retro_input_state_t input_state_cb;
+retro_log_printf_t log_cb;
+
+void say(enum retro_log_level level, const char *format, ...)
+{
+	char text[512];
+	va_list args;
+
+	va_start(args, format);
+	std::vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+	if (log_cb)
+		log_cb(level, "[odin] %s\n", text);
+	else
+		std::fprintf(stderr, "[odin] %s\n", text);
+}
+
+/* The pins every Gaelco 3D cabinet has (Odin's gaelco3d_play.cpp): coin, SERVICE and TEST, Speed Up's elsewhere */
+constexpr PortSwitch COIN_PIN{ 2, 0 }, SERVICE_PIN{ 2, 2 }, TEST_PIN{ 2, 3 };
+constexpr PortSwitch SPEEDUP_SERVICE_PIN{ 3, 8 }, SPEEDUP_TEST_PIN{ 3, 9 };
+constexpr unsigned COIN_FRAMES = 6; /* a coin pulse, as Odin's */
+
+struct Running {
+	Game game;
+	std::unique_ptr<Gaelco3d> board;
+	bool speedup = false;
+	unsigned coin = 0;
+	bool coin_was = false;
+	std::vector<uint32_t> frame; /* XRGB8888 */
+	std::string state_path;      /* save_state/load_state take a file: a scratch file in the save folder */
+};
+
+std::unique_ptr<Running> running;
+
+/* The board's ROMs from the game list's sections, as Odin's gaelco3d_play.cpp lays them out */
+Gaelco3d::Roms roms_of(const Game &game)
+{
+	Gaelco3d::Roms roms;
+	const auto take = [&game](const std::string &section) {
+		const std::span<const uint8_t> bytes = game.section(section);
+		return std::vector<uint8_t>(bytes.begin(), bytes.end());
+	};
+	unsigned slots = 4;
+	for (unsigned slot = 4; slot < 8; slot++)
+		if (!game.section("texture" + std::to_string(slot)).empty())
+			slots = 8;
+
+	const unsigned lanes = game.section("program2").empty() ? 2 : 4;
+	roms.program.assign(0x200000, 0);
+	for (unsigned lane = 0; lane < lanes; lane++) {
+		const std::span<const uint8_t> bytes = game.section("program" + std::to_string(lane));
+		for (size_t i = 0; i < bytes.size() && i * lanes + lane < roms.program.size(); i++)
+			roms.program[i * lanes + lane] = bytes[i];
+	}
+	roms.tms = take("tms");
+	roms.adsp = take("adsp");
+	roms.texture.assign(slots * 0x400000, 0);
+	for (unsigned slot = 0; slot < slots; slot++) {
+		const std::span<const uint8_t> bytes = game.section("texture" + std::to_string(slot));
+		std::copy_n(bytes.begin(), std::min<size_t>(bytes.size(), 0x400000), roms.texture.begin() + slot * 0x400000);
+	}
+	roms.texmask = take("texmask");
+	roms.texmask.resize(std::max<size_t>(roms.texmask.size(), 0x80000), 0);
+	roms.boot = take("boot");
+	roms.pic = take("pic");
+	roms.kick_sensors = game.machine == "footbpow";
+	roms.m68000 = game.machine == "speedup" || game.machine == "surfplnt";
+	roms.speed_up = game.machine == "speedup";
+	roms.surf_planet = game.machine == "surfplnt";
+	return roms;
+}
+
+/* The RetroPad button a control is pressed with: the gamepad input the game list names for it (SDL's names), else
+ * its role's */
+std::optional<unsigned> pad_button(const std::string &name)
+{
+	static const std::pair<const char *, unsigned> names[] = {
+		{ "a", RETRO_DEVICE_ID_JOYPAD_B },          { "b", RETRO_DEVICE_ID_JOYPAD_A },
+		{ "x", RETRO_DEVICE_ID_JOYPAD_Y },          { "y", RETRO_DEVICE_ID_JOYPAD_X },
+		{ "leftshoulder", RETRO_DEVICE_ID_JOYPAD_L }, { "rightshoulder", RETRO_DEVICE_ID_JOYPAD_R },
+		{ "lefttrigger", RETRO_DEVICE_ID_JOYPAD_L2 }, { "righttrigger", RETRO_DEVICE_ID_JOYPAD_R2 },
+		{ "dpup", RETRO_DEVICE_ID_JOYPAD_UP },      { "dpdown", RETRO_DEVICE_ID_JOYPAD_DOWN },
+		{ "dpleft", RETRO_DEVICE_ID_JOYPAD_LEFT },  { "dpright", RETRO_DEVICE_ID_JOYPAD_RIGHT },
+		{ "start", RETRO_DEVICE_ID_JOYPAD_START },  { "back", RETRO_DEVICE_ID_JOYPAD_SELECT },
+		{ "leftstick", RETRO_DEVICE_ID_JOYPAD_L3 }, { "rightstick", RETRO_DEVICE_ID_JOYPAD_R3 },
+	};
+	for (const auto &[text, id] : names)
+		if (name == text)
+			return id;
+	return std::nullopt;
+}
+
+std::optional<unsigned> role_button(Role role)
+{
+	switch (role) {
+	case Role::START: return RETRO_DEVICE_ID_JOYPAD_START;
+	case Role::SERVICE: return RETRO_DEVICE_ID_JOYPAD_R3;
+	case Role::UP: case Role::STICK_UP: case Role::STICK2_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
+	case Role::DOWN: case Role::STICK_DOWN: case Role::STICK2_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
+	case Role::LEFT: case Role::STICK_LEFT: case Role::STICK2_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
+	case Role::RIGHT: case Role::STICK_RIGHT: case Role::STICK2_RIGHT: return RETRO_DEVICE_ID_JOYPAD_RIGHT;
+	case Role::BUTTON1: return RETRO_DEVICE_ID_JOYPAD_B;
+	case Role::BUTTON2: return RETRO_DEVICE_ID_JOYPAD_A;
+	case Role::BUTTON3: return RETRO_DEVICE_ID_JOYPAD_Y;
+	case Role::BUTTON4: return RETRO_DEVICE_ID_JOYPAD_X;
+	case Role::BUTTON5: return RETRO_DEVICE_ID_JOYPAD_L;
+	case Role::BUTTON6: return RETRO_DEVICE_ID_JOYPAD_R;
+	case Role::BUTTON7: return RETRO_DEVICE_ID_JOYPAD_L2;
+	case Role::BUTTON8: return RETRO_DEVICE_ID_JOYPAD_R2;
+	case Role::GEAR_UP: return RETRO_DEVICE_ID_JOYPAD_R;
+	case Role::GEAR_DOWN: return RETRO_DEVICE_ID_JOYPAD_L;
+	default: return std::nullopt;
+	}
+}
+
+bool pressed(unsigned port, unsigned id)
+{
+	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+}
+
+bool control_pressed(const GameControl &control)
+{
+	const unsigned port = control.player & 1;
+	for (const std::string &name : control.pad)
+		if (const std::optional<unsigned> id = pad_button(name); id && pressed(port, *id))
+			return true;
+	if (const std::optional<unsigned> id = role_button(control.role))
+		return pressed(port, *id);
+	return false;
+}
+
+/* An analog control's ADC channel, 0 to 0xFFFF, as Odin's ControlPanel::channel makes it from a gamepad: a stick
+ * from its centre, a pedal from released, turned over when the control's low end is the axis's far one */
+uint16_t channel(const GameControl &control)
+{
+	const unsigned port = control.player & 1;
+	const bool over = GameControl::turned_over(control.low);
+	const auto stick = [&](unsigned index, unsigned id) {
+		const int value = input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
+		return static_cast<uint16_t>(std::clamp(over ? 0x8000 - value : 0x8000 + value, 0, 0xFFFF));
+	};
+	const auto pedal = [&](unsigned id) {
+		int value = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
+		if (value == 0 && pressed(port, id))
+			value = 0x7FFF;
+		const int word = std::max(value, 0) * 0xFFFF / 0x7FFF;
+		return static_cast<uint16_t>(over ? 0xFFFF - word : word);
+	};
+
+	switch (control.role) {
+	case Role::STEER: case Role::STICK_X: case Role::GUN_X:
+		return stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
+	case Role::STICK_Y: case Role::GUN_Y:
+		return stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
+	case Role::STICK2_X: return stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
+	case Role::STICK2_Y: return stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
+	case Role::ACCEL: return pedal(RETRO_DEVICE_ID_JOYPAD_R2);
+	case Role::BRAKE: return pedal(RETRO_DEVICE_ID_JOYPAD_L2);
+	default:
+		if (control.low == GameControl::Low::RELEASED)
+			return 0x0000;
+		return control.low == GameControl::Low::PRESSED ? 0xFFFF : 0x8000;
+	}
+}
+
+uint8_t adc(const std::array<uint8_t, 2> &span, uint16_t value)
+{
+	return static_cast<uint8_t>(span[0] + (span[1] - span[0]) * (value / 65535.0) + 0.5);
+}
+
+/* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
+ * Select drops a coin, L3 is TEST, R3 the player's SERVICE. */
+void read_controls(Running &r)
+{
+	std::array<uint16_t, 4> switches{};
+	std::array<uint8_t, 4> analog{ 0x80, 0x80, 0x80, 0x80 };
+	const auto close = [&](PortSwitch pin) { switches[pin.group] = static_cast<uint16_t>(switches[pin.group] | 1u << pin.bit); };
+
+	input_poll_cb();
+	const bool coin = pressed(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT);
+	if (coin && !r.coin_was)
+		r.coin = COIN_FRAMES;
+	r.coin_was = coin;
+	if (r.coin > 0) {
+		close(COIN_PIN);
+		r.coin--;
+	}
+	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_L3))
+		close(r.speedup ? SPEEDUP_TEST_PIN : TEST_PIN);
+	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
+		close(r.speedup ? SPEEDUP_SERVICE_PIN : SERVICE_PIN);
+	for (const GameControl &control : r.game.controls) {
+		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
+			close(*control.port);
+		if (control.span)
+			analog[control.analog & 3] = adc(*control.span, channel(control));
+	}
+	for (const PortSwitch pin : r.game.grounded_pins)
+		close(pin);
+	r.board->set_switches(switches);
+	r.board->set_analog(analog);
+}
+
+std::string folder_of(const std::string &path)
+{
+	const size_t slash = path.find_last_of("/\\");
+	return slash == std::string::npos ? "." : path.substr(0, slash);
+}
+
+std::string set_of(const std::string &path)
+{
+	std::string name = path.substr(path.find_last_of("/\\") + 1);
+	const size_t dot = name.find_last_of('.');
+	if (dot != std::string::npos)
+		name.resize(dot);
+	return name;
+}
+
+std::string env_folder(unsigned cmd)
+{
+	const char *dir = nullptr;
+	if (environ_cb && environ_cb(cmd, &dir) && dir && *dir)
+		return dir;
+	return {};
+}
+
+} /* namespace */
+
+extern "C" {
+
+RETRO_API unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+
+RETRO_API void retro_set_environment(retro_environment_t cb)
+{
+	environ_cb = cb;
+	retro_log_callback log{};
+	if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log))
+		log_cb = log.log;
+	bool no_game = false;
+	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
+}
+
+RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+RETRO_API void retro_set_audio_sample(retro_audio_sample_t) {}
+RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+RETRO_API void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
+RETRO_API void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+RETRO_API void retro_init(void) {}
+RETRO_API void retro_deinit(void) { running.reset(); }
+RETRO_API void retro_set_controller_port_device(unsigned, unsigned) {}
+
+RETRO_API void retro_get_system_info(struct retro_system_info *info)
+{
+	std::memset(info, 0, sizeof(*info));
+	info->library_name = "Odin";
+	info->library_version = ODIN_CORE_VERSION;
+	info->valid_extensions = "zip|7z";
+	info->need_fullpath = true; /* Odin opens the set and its shared sets itself */
+	info->block_extract = true;
+}
+
+RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
+{
+	std::memset(info, 0, sizeof(*info));
+	info->geometry.base_width = info->geometry.max_width = Gaelco3d::WIDTH;
+	info->geometry.base_height = info->geometry.max_height = Gaelco3d::HEIGHT;
+	info->geometry.aspect_ratio = 4.0f / 3.0f;
+	info->timing.fps = 1e9 * Gaelco3d::HALF_LINES_PER_SECOND / (Gaelco3d::HALF_LINES_PER_FIELD * 1e9); /* 59.98 */
+	info->timing.sample_rate = Gaelco3d::SOUND_RATE;
+}
+
+/* Odin's game list, odin-games.json: in the core's assets folder (the app's assets, where tools/build-odin.sh's copy
+ * goes), else in the system (BIOS) folder, else beside the game */
+static std::string games_list(const std::string &game_folder)
+{
+	const std::string candidates[] = { env_folder(RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY),
+		                               env_folder(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY), game_folder };
+	for (const std::string &folder : candidates) {
+		if (folder.empty())
+			continue;
+		const std::string path = folder + "/odin-games.json";
+		if (FILE *f = std::fopen(path.c_str(), "rb")) {
+			std::fclose(f);
+			return path;
+		}
+	}
+	return game_folder + "/odin-games.json";
+}
+
+/* The game: a MAME set (<folder>/<set>.zip). Its shared sets (tms320c31 for c31boot.bin) are looked for in the same
+ * folder, then in the system (BIOS) folder. */
+RETRO_API bool retro_load_game(const struct retro_game_info *info)
+{
+	if (!info || !info->path) {
+		say(RETRO_LOG_ERROR, "no game");
+		return false;
+	}
+	const std::string system = env_folder(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY);
+	const std::string saves = env_folder(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY);
+	const std::string list_path = games_list(folder_of(info->path));
+	const std::string name = set_of(info->path);
+
+	odin::GameList list;
+	if (!list.load(list_path)) {
+		say(RETRO_LOG_ERROR, "can't read the game list %s", list_path.c_str());
+		return false;
+	}
+	const std::string machine = list.machine(name);
+	if (!odin::gaelco3d_machine(machine)) {
+		say(RETRO_LOG_ERROR, "%s: %s", name.c_str(),
+		    machine.empty() ? "not in Odin's game list" : ("its board (" + machine + ") isn't in OdinStation yet").c_str());
+		return false;
+	}
+
+	odin::RomFiles files(folder_of(info->path), system);
+	for (const odin::RomFiles::File &file : list.missing(files, name))
+		say(RETRO_LOG_ERROR, "%s: missing %s (set %s)", name.c_str(), file.name.c_str(), file.set_of(name).c_str());
+	std::optional<Game> game = list.load_game(files, name);
+	if (!game) {
+		say(RETRO_LOG_ERROR, "%s: its files aren't all there", name.c_str());
+		return false;
+	}
+
+	retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+		say(RETRO_LOG_ERROR, "the frontend has no XRGB8888");
+		return false;
+	}
+
+	auto r = std::make_unique<Running>();
+	r->game = std::move(*game);
+	r->speedup = r->game.machine == "speedup";
+	r->board = std::make_unique<Gaelco3d>(roms_of(r->game));
+	r->board->set_name(r->game.name);
+	r->board->reset();
+	r->board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU */
+	r->board->set_one_picture(true);
+	r->board->set_wide(0);
+	r->frame.assign(Gaelco3d::WIDTH * Gaelco3d::HEIGHT, 0);
+	r->state_path = (saves.empty() ? folder_of(info->path) : saves) + "/" + name + ".odin-state.tmp";
+	running = std::move(r);
+	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
+	return true;
+}
+
+RETRO_API bool retro_load_game_special(unsigned, const struct retro_game_info *, size_t) { return false; }
+
+RETRO_API void retro_unload_game(void)
+{
+	if (running)
+		std::remove(running->state_path.c_str());
+	running.reset();
+}
+
+RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
+
+RETRO_API void retro_reset(void)
+{
+	if (running)
+		running->board->reset();
+}
+
+RETRO_API void retro_run(void)
+{
+	if (!running)
+		return;
+	Running &r = *running;
+
+	read_controls(r);
+	r.board->run_frame();
+
+	/* RGBA bytes (R first in memory) to XRGB8888 */
+	const std::vector<uint32_t> &picture = r.board->picture();
+	const size_t n = std::min(picture.size(), r.frame.size());
+	for (size_t i = 0; i < n; i++) {
+		const uint32_t p = picture[i];
+		r.frame[i] = (p & 0xFFu) << 16 | (p & 0xFF00u) | (p >> 16 & 0xFFu);
+	}
+	video_cb(r.frame.data(), Gaelco3d::WIDTH, Gaelco3d::HEIGHT, Gaelco3d::WIDTH * sizeof(uint32_t));
+
+	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
+	if (audio_batch_cb && sound.size() >= 2)
+		audio_batch_cb(sound.data(), sound.size() / 2);
+}
+
+/* Save states: Odin's board writes them to a file, so they go through a scratch file */
+static std::vector<uint8_t> state_bytes()
+{
+	std::vector<uint8_t> bytes;
+	if (!running || !running->board->save_state(running->state_path))
+		return bytes;
+	if (FILE *f = std::fopen(running->state_path.c_str(), "rb")) {
+		std::fseek(f, 0, SEEK_END);
+		const long size = std::ftell(f);
+		std::fseek(f, 0, SEEK_SET);
+		if (size > 0) {
+			bytes.resize(static_cast<size_t>(size));
+			if (std::fread(bytes.data(), 1, bytes.size(), f) != bytes.size())
+				bytes.clear();
+		}
+		std::fclose(f);
+	}
+	return bytes;
+}
+
+RETRO_API size_t retro_serialize_size(void)
+{
+	const size_t size = state_bytes().size();
+	return size ? size + 64 * 1024 : 0; /* room for a state that grows a little */
+}
+
+RETRO_API bool retro_serialize(void *data, size_t size)
+{
+	const std::vector<uint8_t> bytes = state_bytes();
+	if (bytes.empty() || bytes.size() + sizeof(uint32_t) > size)
+		return false;
+	const uint32_t length = static_cast<uint32_t>(bytes.size());
+	std::memcpy(data, &length, sizeof(length));
+	std::memcpy(static_cast<uint8_t *>(data) + sizeof(length), bytes.data(), bytes.size());
+	return true;
+}
+
+RETRO_API bool retro_unserialize(const void *data, size_t size)
+{
+	if (!running || size < sizeof(uint32_t))
+		return false;
+	uint32_t length;
+	std::memcpy(&length, data, sizeof(length));
+	if (length == 0 || length > size - sizeof(length))
+		return false;
+	FILE *f = std::fopen(running->state_path.c_str(), "wb");
+	if (!f)
+		return false;
+	const bool written = std::fwrite(static_cast<const uint8_t *>(data) + sizeof(length), 1, length, f) == length;
+	std::fclose(f);
+	return written && running->board->load_state(running->state_path);
+}
+
+RETRO_API void retro_cheat_reset(void) {}
+RETRO_API void retro_cheat_set(unsigned, bool, const char *) {}
+RETRO_API void *retro_get_memory_data(unsigned) { return nullptr; }
+RETRO_API size_t retro_get_memory_size(unsigned) { return 0; }
+
+} /* extern "C" */

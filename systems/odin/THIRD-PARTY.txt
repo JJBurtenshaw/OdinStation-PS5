@@ -1,12 +1,17 @@
-OdinStation-PS5 by JJBurtenshaw - the Station interface with a built-in test core, for PS5
+OdinStation-PS5 by JJBurtenshaw - Odin's arcade emulation in the Station interface, for PS5
 GNU General Public License v3 or later.
 
 OdinStation is the interface of SwanStationPS5 (by AngelXex, https://github.com/darkxex/SwanStationPS5), as YmirStation
-and TurboStation share it, with a small test core of its own (src/core/stub_core.c) in place of an emulator: the
-starting point of a new system.
+and TurboStation share it, running Odin through a libretro core of its own (cores/odin/odin_libretro.cpp).
 SwanStationPS5's licence: LICENSE-SwanStationPS5.txt (GPL v3 or later).
 
 OdinStation contains, built into eboot.bin:
+
+Odin (SEGA Hikaru and Gaelco arcade emulator, by Reda Cherif-Touil)
+  GNU General Public License v3 or later: LICENSE-Odin.txt
+  https://github.com/Tovarichtch/Odin
+  With its bundled miniz (MIT), LZMA SDK (public domain) and jansson (MIT); its game list, odin-games.json, is in
+  assets/.
 
 RADV, Mesa's Vulkan driver for AMD GPUs (PS5 port by Mihawk-99)
   MIT License
