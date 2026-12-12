@@ -804,7 +804,9 @@ PmxBoard::PmxBoard(const Game &game, const std::string &saves) : board(make_pmx_
 	width = odin::Pmx1::WIDTH;
 	height = odin::Pmx1::HEIGHT;
 	black.assign(size_t{ width } * height, 0xFF000000u);
-	fps = 60.0;
+	/* a frame is one of the DAC feed's, 59.39 a second in the three games (AtvTrack::run_frame): at 60 the game ran
+	 * 1% fast, and its sound came faster than the host played it (ATV Track's queue grew to 200 ms) */
+	fps = 59.39;
 	sample_rate = odin::AtvTrack::DAC_RATE;
 	/* the operator panel, the same pins on every board (atvtrack_play.cpp) */
 	coin = { 0, 5 };
