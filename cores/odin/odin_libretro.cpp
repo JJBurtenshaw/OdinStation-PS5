@@ -489,6 +489,17 @@ static void apply_env_file(const std::string &saves)
 	std::fclose(f);
 }
 
+/* The frames run since the game started, for the log lines of Odin's own (odinstation_sh4_drop_note) */
+static unsigned long long frames_run;
+
+/* cores/odin/patches/sh4-drop-note.patch: an SH-4 drops all its kept blocks and starts its generated code over */
+extern "C" void odinstation_sh4_drop_note(const void *cpu, const void *code, unsigned code_used, unsigned blocks,
+                                          unsigned ops, unsigned long long dropped)
+{
+	say(RETRO_LOG_INFO, "sh4 %p: blocks dropped at frame %llu (drop %llu): %u blocks, %u steps, %u KB of code at %p",
+	    cpu, frames_run, dropped, blocks, ops, code_used >> 10, code);
+}
+
 extern "C" void odinstation_exec_note(const char *what, void *base, size_t bytes)
 {
 	const uintptr_t at = reinterpret_cast<uintptr_t>(base);
@@ -689,6 +700,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		r->board = std::make_unique<Gaelco3dBoard>(r->game);
 	r->frame.assign(size_t{ r->board->width } * r->board->height, 0);
 	r->state_path = (saves.empty() ? folder_of(info->path) : saves) + "/" + name + ".odin-state.tmp";
+	frames_run = 0;
 	running = std::move(r);
 	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
 	return true;
@@ -717,6 +729,7 @@ RETRO_API void retro_run(void)
 		return;
 	Running &r = *running;
 
+	frames_run++;
 	read_controls(r);
 	r.board->run_frame();
 

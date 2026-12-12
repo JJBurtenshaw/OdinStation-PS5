@@ -66,6 +66,23 @@ for s in "${sources[@]}"; do
     [[ -f $s ]] || { echo "missing source $s" >&2; exit 1; }
 done
 
+# OdinStation's changes to Odin's own files (cores/odin/patches/*.patch, paths from the top of Odin's tree): the files
+# a patch touches are copied to $out/patched, patched there and built from there; the submodule stays as it is
+patched="$out/patched"
+rm -rf "$patched"
+for p in "$root"/cores/odin/patches/*.patch; do
+    [[ -f $p ]] || continue
+    while read -r f; do
+        mkdir -p "$patched/$(dirname "$f")"
+        [[ -f $patched/$f ]] || cp "$odin/$f" "$patched/$f"
+    done < <(sed -n 's#^+++ b/\([^[:space:]]*\).*#\1#p' "$p")
+    patch -s -p1 -d "$patched" <"$p" || { echo "patch $p does not apply to $odin" >&2; exit 1; }
+done
+for i in "${!sources[@]}"; do
+    rel=${sources[$i]#"$odin/"}
+    [[ -f $patched/$rel ]] && sources[$i]="$patched/$rel"
+done
+
 # jansson's configuration header, as its CMake would write it for a 64-bit clang
 mkdir -p "$out/include"
 sed -e 's/@json_inline@/inline/' -e 's/@json_have_long_long@/1/' -e 's/@json_have_localeconv@/0/' \
@@ -84,7 +101,7 @@ common=(-O3 -DNDEBUG -fPIC -ffunction-sections -fdata-sections -fomit-frame-poin
     -I"$odin/src" -I"$odin/src/miniz" -I"$odin/src/lzma" -I"$out/include" -I"$jansson" -I"$libretro_include")
 
 mkdir -p "$out/obj"
-stamp="$version $( (printf '%s ' "${common[@]}" "${cxx[@]}"; cat "$root/cores/odin/ps5_exec_shim.h") | sha256sum | cut -c1-16)"
+stamp="$version $( (printf '%s ' "${common[@]}" "${cxx[@]}"; cat "$root/cores/odin/ps5_exec_shim.h" "$root"/cores/odin/patches/*.patch 2>/dev/null) | sha256sum | cut -c1-16)"
 if [[ ! -f $out/obj/.stamp || $(cat "$out/obj/.stamp") != "$stamp" ]]; then
     rm -rf "$out/obj"
     mkdir -p "$out/obj"
