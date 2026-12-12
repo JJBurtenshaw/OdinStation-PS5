@@ -157,6 +157,7 @@ typedef struct
     bool hide_unlicensed; /* the shelf leaves out games tagged (Unl) */
     bool setup_next_start; /* the setup before the shelf at the next start (then off) */
     bool menu_reminder; /* the "Hold L3 + R3 to open the game menu" notice when a game starts */
+    int game_help;    /* the buttons' help as a game starts: 0 off, 1..4 = 3, 5, 10, 15 s (OdinStation, as Supermodel-PS5's) */
     int notice_time;  /* how long notices stay up: 0 short (half), 1 normal, 2 long (1.5x), 3 longer (double) */
     int language;     /* enum Lang in i18n.h */
     int vibration;        /* controller vibration: 0 off, 1..4 = 25/50/75/100 % */

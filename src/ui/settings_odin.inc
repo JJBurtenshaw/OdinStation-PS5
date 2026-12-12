@@ -31,6 +31,13 @@ static const Row ODIN_LAUNCH[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(cart_animation), OFF_ON, 2, 0, NULL},
 };
 
+static const char *const ODIN_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
+
+static const Row ODIN_HELP[] = {
+    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, {L3} for the test menu and {R3} for service. How long it stays, or Off.",
+     K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), ODIN_HELP_TIMES, 5, 0, NULL},
+};
+
 static const Row ODIN_SAVES[] = {
     {NULL, "Saves", "Each game's save RAM (the test core counts {Circle} presses in it): see them, export them, delete them, or import a .sav file. Also on the shelf with {Touchpad}.",
      K_ACTION, APPLY_NOW, SP_MEMCARDS, true, NO_FIELD, NULL, 0, 0, NULL},
@@ -119,6 +126,7 @@ static const StationAdd STATION_ADDS[] = {
     ADD(ABOUT, false, ODIN_NOTICE),
     ADD(DISPLAY, true, STATION_PICTURE),
     ADD(CONTROLS, false, STATION_GAME_MENU),
+    ADD(CONTROLS, false, ODIN_HELP),
 #if defined(STATION_CASE_CHOICE)
     ADD(LIBRARY, false, ODIN_CASES),
 #endif

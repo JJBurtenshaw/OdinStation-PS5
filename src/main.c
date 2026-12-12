@@ -61,8 +61,8 @@
 #include <SDL2/SDL.h>
 #include <string.h>
 #include <time.h>
+#include "embed.h" /* (EmbedProgressFn: copy_file's, which OdinStation uses too) */
 #if defined(STATION_EMBEDDED)
-#include "embed.h"
 /* Inside another app (src/embed.h): the game picked on the shelf, handed to the host by station_embedded_run */
 static char embedded_path[SwanStationPS5_PATH_MAX];
 static char embedded_set[SwanStationPS5_PATH_MAX]; /* the set picked in the game's version menu (coverflow.c) */
@@ -3183,6 +3183,310 @@ static const char *menu_combo_hint(void)
                                         : "Hold {Touchpad} + {R3} to open the game menu.";
 }
 
+#if defined(STATION_ODIN)
+/* ---------------------------------------------------------------- the buttons' help as a game starts */
+
+/* Settings > Controls > Help when a game starts: a panel at the bottom left, fading in and out (Supermodel-PS5's) */
+static uint32_t help_start, help_until;
+
+static void game_help_show(void)
+{
+    static const float SECONDS[] = {0, 3, 5, 10, 15};
+    const int k = app.global.game_help >= 0 && app.global.game_help < 5 ? app.global.game_help : 2;
+    help_start = SDL_GetTicks();
+    help_until = k ? help_start + (uint32_t)(SECONDS[k] * 1000.0f) : 0;
+}
+
+static void game_help_draw(void)
+{
+    const uint32_t now = SDL_GetTicks();
+    if (!help_until || app.screen != SCREEN_GAME || !app.game)
+        return;
+    if (now >= help_until)
+    {
+        help_until = 0;
+        return;
+    }
+    static const char *const COMBOS[] = {"{Touchpad} + {R3}", "{L3} + {R3}", "{Options} + {Touchpad}"};
+    char menu[96];
+    const char *combo = COMBOS[app.global.menu_combo >= 0 && app.global.menu_combo < 3 ? app.global.menu_combo : 1];
+    if (app.global.menu_hold)
+        snprintf(menu, sizeof(menu), "%s %s", combo, tr("(hold)"));
+    else
+        str_copy(menu, sizeof(menu), combo);
+    const char *lines[][2] = {{menu, tr("Game menu")},
+                              {"{Touchpad}", tr("Insert coin")},
+                              {"{Options}", tr("Start")},
+                              {"{L3}", tr("Test menu")},
+                              {"{R3}", tr("Service")}};
+    const int n = (int)(sizeof(lines) / sizeof(lines[0]));
+    const float shown = (now - help_start) / 1000.0f, left = (help_until - now) / 1000.0f;
+    const float a = left < 0.4f ? left / 0.4f : shown < 0.25f ? shown / 0.25f : 1.0f;
+    const float size = 26.0f, line = 42.0f, pad = 24.0f, gap = 28.0f;
+    float key_w = 0, name_w = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        key_w = fmaxf(key_w, text_width(size, FONT_BOLD, lines[i][0]));
+        name_w = fmaxf(name_w, text_width(size, FONT_REGULAR, lines[i][1]));
+    }
+    const float w = pad * 2 + key_w + gap + name_w, h = pad * 2 + line * n - (line - size);
+    const float x = 48.0f, y = (float)plat_height() - 48.0f - h;
+    draw_set_glyph_alpha(a);
+    draw_rrect(x, y, w, h, 18.0f, argb_alpha(0xe0181c24u, a));
+    for (int i = 0; i < n; ++i)
+    {
+        const float ly = y + pad + i * line;
+        text_draw(x + pad, ly, size, FONT_BOLD, argb_alpha(theme.focus | 0xff000000u, a), ALIGN_LEFT, lines[i][0]);
+        text_draw(x + pad + key_w + gap, ly, size, FONT_REGULAR, argb_alpha(0xffffffffu, a), ALIGN_LEFT, lines[i][1]);
+    }
+    draw_set_glyph_alpha(1.0f);
+}
+#endif
+
+#if defined(STATION_ODIN)
+/* ---------------------------------------------------------------- a game on an NFS share: copied first */
+
+/* A game on an NFS share is copied to the console before it starts, with its parent's set, the BIOS and the shared
+ * sets it takes files from (cores/odin/odin_libretro.cpp, retro_odinstation_sets_of): Odin reads its files whole as it
+ * builds the board, and the shelf shows how far the copy is instead of a frozen picture. The copies go in
+ * <cache>/nfs-game, which keeps the last game's only: starting it again copies nothing. */
+static bool copy_file(const char *from, const char *to, EmbedProgressFn progress, void *user, char *error, size_t size);
+int odin_retro_odinstation_sets_of(const char *list_path, const char *name, char *out, size_t size);
+
+#define NFS_COPY_SETS 12
+
+static struct
+{
+    bool active;                       /* the screen shows the copy */
+    int index;                         /* the game, when it is done */
+    bool resume;
+    bool start;                        /* all copied: the game starts in this frame's drawing (nfs_copy_draw) */
+    char dir[SwanStationPS5_PATH_MAX]; /* the share's folder of the game */
+    char sets[NFS_COPY_SETS][64];      /* file names: <set>.zip */
+    int count, at;
+    char ready[SwanStationPS5_PATH_MAX]; /* the copy of the game, for app_start_game */
+    uint64_t last_done;
+    uint32_t last_move;
+    /* the thread's */
+    SDL_atomic_t busy, finished, ok, stop, done_kb, total_kb;
+    char why[480];
+} nc;
+
+static bool nfs_copy_progress(uint64_t done, uint64_t total, void *user)
+{
+    (void)user;
+    SDL_AtomicSet(&nc.done_kb, (int)(done >> 10));
+    SDL_AtomicSet(&nc.total_kb, (int)(total >> 10));
+    return !SDL_AtomicGet(&nc.stop);
+}
+
+static char nc_from[SwanStationPS5_PATH_MAX], nc_to[SwanStationPS5_PATH_MAX];
+
+static int nfs_copy_thread(void *unused)
+{
+    (void)unused;
+    const bool ok = copy_file(nc_from, nc_to, nfs_copy_progress, NULL, nc.why, sizeof(nc.why));
+    SDL_AtomicSet(&nc.ok, ok);
+    SDL_AtomicSet(&nc.finished, 1);
+    SDL_AtomicSet(&nc.busy, 0);
+    return 0;
+}
+
+static void nfs_copy_folder(char *out, size_t size)
+{
+    path_join(out, size, app.paths.cache, "nfs-game");
+}
+
+/* The next set that is on the share: its copy begun. False when none is left. */
+static bool nfs_copy_next(void)
+{
+    char folder[SwanStationPS5_PATH_MAX];
+    nfs_copy_folder(folder, sizeof(folder));
+    for (; nc.at < nc.count; ++nc.at)
+    {
+        snprintf(nc_from, sizeof(nc_from), "%s/%s", nc.dir, nc.sets[nc.at]);
+        struct stat st;
+        if (stat(nc_from, &st) != 0 || !S_ISREG(st.st_mode))
+        {
+            SwanStationPS5_log("nfs copy: %s isn't on the share", nc.sets[nc.at]);
+            continue; /* a set the console has (the BIOS folder), or one the game runs without */
+        }
+        snprintf(nc_to, sizeof(nc_to), "%s/%s", folder, nc.sets[nc.at]);
+        SDL_AtomicSet(&nc.finished, 0);
+        SDL_AtomicSet(&nc.ok, 0);
+        SDL_AtomicSet(&nc.stop, 0);
+        SDL_AtomicSet(&nc.done_kb, 0);
+        SDL_AtomicSet(&nc.total_kb, (int)((uint64_t)st.st_size >> 10));
+        nc.why[0] = '\0';
+        nc.last_done = 0;
+        nc.last_move = SDL_GetTicks();
+        SDL_AtomicSet(&nc.busy, 1);
+        SDL_Thread *t = SDL_CreateThread(nfs_copy_thread, "nfs copy", NULL);
+        if (!t)
+        {
+            SDL_AtomicSet(&nc.busy, 0);
+            snprintf(nc.why, sizeof(nc.why), "no thread");
+            SDL_AtomicSet(&nc.finished, 1);
+            return true;
+        }
+        SDL_DetachThread(t);
+        return true;
+    }
+    return false;
+}
+
+/* Begins copying the game from its share. True when it did (the game starts when the copy is done, app_start_game
+ * again); false when the game isn't on a share, or its copy is ready in `path` */
+static bool nfs_copy_begin(int index, bool resume, const Game *g, char *path, size_t size)
+{
+    if (strncmp(g->path, "/nfs/", 5) != 0)
+        return false;
+    char folder[SwanStationPS5_PATH_MAX];
+    nfs_copy_folder(folder, sizeof(folder));
+    if (nc.ready[0] && nc.index == index)
+    {
+        str_copy(path, size, nc.ready);
+        nc.ready[0] = '\0';
+        return false;
+    }
+    if (SDL_AtomicGet(&nc.busy))
+    {
+        app_toast("The last copy from the NFS share is still waiting for the server. Try again in a moment.");
+        return true;
+    }
+    const char *file = strrchr(g->path, '/') + 1;
+    const char *dot = strrchr(file, '.');
+    char name[64];
+    snprintf(name, sizeof(name), "%.*s", dot ? (int)(dot - file) : (int)strlen(file), file);
+    char list[SwanStationPS5_PATH_MAX], sets[1024];
+    plat_asset_path(list, sizeof(list), "odin-games.json");
+    if (odin_retro_odinstation_sets_of(list, name, sets, sizeof(sets)) <= 0)
+        snprintf(sets, sizeof(sets), "%s\n", name);
+    nc.count = 0;
+    str_copy(nc.sets[nc.count++], sizeof(nc.sets[0]), file); /* the game's own file, .zip or .7z as it is */
+    for (char *line = strtok(sets, "\n"); line && nc.count < NFS_COPY_SETS; line = strtok(NULL, "\n"))
+        if (strcmp(line, name) != 0)
+        {
+            snprintf(nc.sets[nc.count], sizeof(nc.sets[0]), "%s.zip", line);
+            char probe[SwanStationPS5_PATH_MAX];
+            struct stat st;
+            snprintf(probe, sizeof(probe), "%.*s/%s", (int)(file - 1 - g->path), g->path, nc.sets[nc.count]);
+            if (stat(probe, &st) != 0)
+                snprintf(nc.sets[nc.count], sizeof(nc.sets[0]), "%s.7z", line);
+            ++nc.count;
+        }
+    snprintf(nc.dir, sizeof(nc.dir), "%.*s", (int)(file - 1 - g->path), g->path);
+    /* the copies of another game go: only this one's are kept */
+    mkdir(app.paths.cache, 0777);
+    mkdir(folder, 0777);
+    DIR *d = opendir(folder);
+    if (d)
+    {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL)
+        {
+            if (e->d_name[0] == '.')
+                continue;
+            bool keep = false;
+            for (int i = 0; i < nc.count; ++i)
+                keep |= strcmp(e->d_name, nc.sets[i]) == 0;
+            if (!keep)
+            {
+                char old[SwanStationPS5_PATH_MAX];
+                path_join(old, sizeof(old), folder, e->d_name);
+                remove(old);
+            }
+        }
+        closedir(d);
+    }
+    nc.index = index;
+    nc.resume = resume;
+    nc.at = 0;
+    nc.ready[0] = '\0';
+    SwanStationPS5_log("nfs copy: %s and %d other sets to %s", file, nc.count - 1, folder);
+    if (!nfs_copy_next())
+        return false; /* the game's file vanished from the share: the load says so */
+    nc.active = true;
+    return true;
+}
+
+/* Each frame while copying: Circle gives up; the next set, or the game when all are there */
+static void nfs_copy_input(uint32_t *pressed)
+{
+    if (!nc.active)
+        return;
+    if (*pressed & BIT(BTN_CIRCLE))
+    {
+        SDL_AtomicSet(&nc.stop, 1);
+        nc.active = false;
+        SwanStationPS5_log("nfs copy: %s given up after %d MB", nc.sets[nc.at], SDL_AtomicGet(&nc.done_kb) >> 10);
+        app_toast("Copying from the NFS share was stopped.");
+    }
+    *pressed = 0;
+    if (!nc.active || !SDL_AtomicGet(&nc.finished))
+        return;
+    if (!SDL_AtomicGet(&nc.ok))
+    {
+        nc.active = false;
+        char text[600];
+        snprintf(text, sizeof(text), "%s %s: %s", tr("Could not copy from the NFS share:"), nc.sets[nc.at], nc.why);
+        app_toast_for(text, 8.0f);
+        return;
+    }
+    ++nc.at;
+    if (nfs_copy_next())
+        return;
+    nc.active = false;
+    char folder[SwanStationPS5_PATH_MAX];
+    nfs_copy_folder(folder, sizeof(folder));
+    snprintf(nc.ready, sizeof(nc.ready), "%s/%s", folder, nc.sets[0]);
+    SwanStationPS5_log("nfs copy: done, the game starts from %s", nc.ready);
+    nc.start = true;
+}
+
+static void nfs_copy_draw(void)
+{
+    if (nc.start)
+    {
+        nc.start = false;
+        app_start_game(nc.index, nc.resume); /* where the shelf starts one: in the frame, as the screens draw */
+        return;
+    }
+    if (!nc.active)
+        return;
+    const float w = (float)plat_width(), h = (float)plat_height();
+    draw_rect(0, 0, w, h, argb_alpha(0xff000000u, 0.85f));
+    const uint64_t done = (uint64_t)SDL_AtomicGet(&nc.done_kb) << 10, total = (uint64_t)SDL_AtomicGet(&nc.total_kb) << 10;
+    const uint32_t now = SDL_GetTicks();
+    if (done != nc.last_done)
+    {
+        nc.last_done = done;
+        nc.last_move = now;
+    }
+    const float bw = w * 0.5f, bx = (w - bw) * 0.5f, by = h * 0.5f, bh = 14.0f;
+    text_draw(w * 0.5f, by - 90, 40, FONT_BOLD, 0xffffffffu, ALIGN_CENTER, tr("Copying from the NFS share"));
+    draw_rrect(bx, by, bw, bh, bh * 0.5f, 0xff3a3f4au);
+    const float f = total ? (float)((double)done / (double)total) : 0.0f;
+    if (f > 0.0f)
+        draw_rrect(bx, by, fmaxf(bw * fminf(f, 1.0f), bh), bh, bh * 0.5f, theme.focus);
+    char line[320];
+    if (nc.count > 1)
+        snprintf(line, sizeof(line), "%s: %.1f of %.1f MB  (%d of %d)", nc.sets[nc.at], done / 1048576.0,
+                 total / 1048576.0, nc.at + 1, nc.count);
+    else
+        snprintf(line, sizeof(line), "%s: %.1f of %.1f MB", nc.sets[nc.at], done / 1048576.0, total / 1048576.0);
+    text_draw(w * 0.5f, by + 40, 26, FONT_REGULAR, 0xffd0d4dcu, ALIGN_CENTER, line);
+    const uint32_t still = (now - nc.last_move) / 1000;
+    if (still >= 5)
+    {
+        char wait[200];
+        snprintf(wait, sizeof(wait), tr("No data from the share for %u s."), still);
+        text_draw(w * 0.5f, by + 84, 26, FONT_REGULAR, 0xffffc060u, ALIGN_CENTER, wait);
+    }
+    text_draw(w * 0.5f, by + 128, 24, FONT_REGULAR, 0xff9098a8u, ALIGN_CENTER, tr("{Circle} Stop"));
+}
+#endif
+
 #if defined(STATION_EMBEDDED)
 void app_embedded_set(const char *path)
 {
@@ -3245,7 +3549,19 @@ void app_start_game(int index, bool resume)
     sound_low_reset = true;
     SwanStationPS5_log("start: %s (%s) from %s%s", shelf_game_title(g), g->serial, g->path,
               app.game_has_own ? " with its own settings" : "");
-    if (!host_load(g->path, g->serial, &app.paths, &app.settings, error, sizeof(error)))
+#if defined(STATION_ODIN)
+    char load_path[SwanStationPS5_PATH_MAX];
+    str_copy(load_path, sizeof(load_path), g->path);
+    if (nfs_copy_begin(index, resume, g, load_path, sizeof(load_path)))
+    {
+        controls_stop();
+        app.settings = app.global;
+        return; /* on the share: copied first, and started again (nfs_copy_input) */
+    }
+#else
+    const char *load_path = g->path;
+#endif
+    if (!host_load(load_path, g->serial, &app.paths, &app.settings, error, sizeof(error)))
     {
         controls_stop();
         app.settings = app.global;
@@ -3296,7 +3612,12 @@ void app_start_game(int index, bool resume)
             n = strlen(hint);
             snprintf(hint + n, sizeof(hint) - n, tr("%s for the ANALOG button."), COMBOS[combo]);
         }
+#if defined(STATION_ODIN)
+        game_help_show(); /* the game menu's combination is in it: no notice too */
+        if (app.global.menu_reminder && !app.global.game_help)
+#else
         if (app.global.menu_reminder)
+#endif
             app_toast_for(hint, 8.0f);
         else
             SwanStationPS5_log("%s (reminder off)", menu_combo_hint());
@@ -4404,9 +4725,10 @@ static void vr_options_hold(PadState *pads)
 }
 #endif
 
-#if defined(STATION_EMBEDDED)
-bool station_embedded_copy(const char *from, const char *to, EmbedProgressFn progress, void *user, char *error,
-                           size_t size)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
+/* A file copied whole (from an NFS share), to a .part renamed when it is all there; one already there, of its size,
+ * is kept. progress returning false stops it. */
+static bool copy_file(const char *from, const char *to, EmbedProgressFn progress, void *user, char *error, size_t size)
 {
     struct stat src, dst;
     if (stat(from, &src) != 0)
@@ -4418,7 +4740,7 @@ bool station_embedded_copy(const char *from, const char *to, EmbedProgressFn pro
         return true; /* copied before */
     if (progress)
         progress(0, (uint64_t)src.st_size, user); /* its size shows at once */
-    SwanStationPS5_log("embedded: copy %s (%lld bytes): opening", from, (long long)src.st_size);
+    SwanStationPS5_log("copy %s (%lld bytes): opening", from, (long long)src.st_size);
     const uint64_t copy_t0 = plat_ticks_us();
     nfs_copy_through(true); /* (a big file's read-ahead thread kept Sega Rally 2's copy from starting) */
     FILE *in = fopen(from, "rb");
@@ -4462,7 +4784,7 @@ bool station_embedded_copy(const char *from, const char *to, EmbedProgressFn pro
             break;
         }
         if (done == 0)
-            SwanStationPS5_log("embedded: copy %s: the first %zu bytes after %.1f s", from, got,
+            SwanStationPS5_log("copy %s: the first %zu bytes after %.1f s", from, got,
                                (plat_ticks_us() - copy_t0) / 1e6);
         done += got;
         if (progress && !progress(done, total, user))
@@ -4491,8 +4813,16 @@ bool station_embedded_copy(const char *from, const char *to, EmbedProgressFn pro
     }
     if (!ok)
         remove(part);
-    SwanStationPS5_log("embedded: copy %s to %s: %s", from, to, ok ? "done" : error);
+    SwanStationPS5_log("copy %s to %s: %s", from, to, ok ? "done" : error);
     return ok;
+}
+#endif
+
+#if defined(STATION_EMBEDDED)
+bool station_embedded_copy(const char *from, const char *to, EmbedProgressFn progress, void *user, char *error,
+                           size_t size)
+{
+    return copy_file(from, to, progress, user, error, size);
 }
 
 static bool embedded_started;
@@ -5057,6 +5387,9 @@ resume:;
         const uint64_t p1_polled = plat_ticks_us();
         uint32_t pressed = nav_pressed(pads);
         disc_auto_frame();
+#if defined(STATION_ODIN)
+        nfs_copy_input(&pressed);
+#endif
         const uint64_t p1_disc = plat_ticks_us();
         if (!confirm_input(&pressed) && !question_input(&pressed) && !sbi_check_input(&pressed) && !disc_ask_input(&pressed) && !play_input(&pressed) && !import_input(&pressed))
             message_box_input(&pressed);
@@ -5407,6 +5740,10 @@ resume:;
         message_box_draw();
         question_draw();
         confirm_draw();
+#if defined(STATION_ODIN)
+        game_help_draw();
+        nfs_copy_draw();
+#endif
         toast_render();
         draw_speed_icon();
 #if defined(STATION_EMBEDDED)

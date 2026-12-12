@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -914,6 +915,36 @@ extern "C" void odinstation_exec_note(const char *what, void *base, size_t bytes
 	const uintptr_t at = reinterpret_cast<uintptr_t>(base);
 	say(RETRO_LOG_INFO, "exec: %s, %zu KB at 0x%llx-0x%llx", what, bytes >> 10, static_cast<unsigned long long>(at),
 	    static_cast<unsigned long long>(at + bytes));
+}
+
+/* The sets a game takes files from (its own first, then its parent's, the BIOS, the shared ones), one per line, for
+ * the frontend to copy from an NFS share before the game starts (src/main.c). The count; 0 when the game isn't in
+ * the list. */
+extern "C" int retro_odinstation_sets_of(const char *list_path, const char *name, char *out, size_t size)
+{
+	if (size)
+		out[0] = '\0';
+	odin::GameList list;
+	if (!list_path || !name || !list.load(list_path) || !list.has(name))
+		return 0;
+	std::vector<std::string> sets{ name };
+	auto add = [&sets](const std::string &set) {
+		if (!set.empty() && std::find(sets.begin(), sets.end(), set) == sets.end())
+			sets.push_back(set);
+	};
+	const std::map<std::string, std::string> parents = list.parents();
+	if (auto it = parents.find(name); it != parents.end())
+		add(it->second);
+	odin::RomFiles none("", ""); /* nothing there: every file is missing, with the set it is kept in */
+	for (const odin::RomFiles::File &file : list.missing(none, name)) {
+		add(file.set_of(name));
+		add(file.parent);
+	}
+	std::string text;
+	for (const std::string &set : sets)
+		text += set + "\n";
+	std::snprintf(out, size, "%s", text.c_str());
+	return static_cast<int>(sets.size());
 }
 
 extern "C" {
