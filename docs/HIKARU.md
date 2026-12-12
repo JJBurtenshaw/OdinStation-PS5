@@ -16,7 +16,7 @@ What this step checks on the console:
 - whether two SH-4s at 200 MHz keep up on Zen 2: the sound stutters, or doesn't, without any rendering cost;
 - save states.
 
-## Step 2 (next): Odin's Vulkan renderer through the Station host
+## Step 2 (in, untried on the console): Odin's Vulkan renderer through the Station host
 
 Odin's renderer (`host/renderer/hikaru`, about 9,000 lines with its Vulkan half) draws through `HostGraphics`, its
 own Vulkan device with a swapchain on an SDL window (`host/gfx/host_graphics_vk.cpp`). In OdinStation it has to draw
@@ -38,3 +38,17 @@ on the Station host's device instead and hand its picture over as libretro's Vul
 
 The PowerVR board (ATV Track, Smashing Drive) is drawn by the same renderer (`pmx_vk.cpp`), so it comes with this
 step for little more.
+
+### How step 2 went in
+
+- `src/core/host.c` takes `SET_HW_RENDER` (Vulkan) from Odin's core as from SwanStation's.
+- The core asks for it for the Hikaru only. Its `create_device` makes Odin's own device on the host's instance and
+  card with `vk::Context::make_on`, which `cores/odin/patches/vk-common-host-device.patch` adds to Odin's
+  `vk_common.cpp` (and builds that file without SDL). The host keeps the device; the core never destroys it.
+- `LibretroGraphics` is the `HostGraphics` the renderer is made with: only `make_drawing` does anything.
+- Each frame: `begin_frame`, the board's frame, `take_frame` and `draw_frame` at 640 x 480, then the card's window
+  image is made readable, the commands sent, and the image handed over with `set_image`.
+- `tools/build-odin.sh` compiles the renderer, its Vulkan half and the shaders (glslangValidator, as Odin's CMake
+  does); Odin's lists of each game's mesh programs go to the app's assets, and the programs are made ready before
+  the game starts. The pipeline cache is kept in `saves/odin-programs`.
+- The save state holds the renderer's pictures (`HikaruBoard::Screen`), black when there is no renderer.

@@ -56,6 +56,11 @@ mapfile -t sources < <(
     cd "$odin/src" && find odin/machine odin/common -name '*.cpp' | sort | sed "s#^#$odin/src/#"
     for f in host/app/games.cpp host/app/rom_files.cpp host/app/zip_crc.cpp host/app/user_files.cpp \
         host/input/roles.cpp host/input/sockets.cpp; do echo "$odin/src/odin/$f"; done
+    # The Hikaru's renderer, its Vulkan half, on the card the Station host gives the core (cores/odin/odin_libretro.cpp)
+    find "$odin/src/odin/host/renderer/hikaru" -maxdepth 1 -name '*.cpp' | sort
+    find "$odin/src/odin/host/renderer/hikaru/vk" -name '*.cpp' | sort
+    for f in host/gfx/vk_common.cpp host/gfx/program_cache.cpp host/video/picture_filter_vk.cpp \
+        host/video/picture_preset.cpp host/ui/loading_screen.cpp host/gfx/spirv.S; do echo "$odin/src/odin/$f"; done
     echo "$odin/src/miniz/miniz.c"
     find "$odin/src/lzma" -name '*.c' | sort
     # jansson without dtoa.c (DTOA_ENABLED=0, as its CMake's USE_DTOA=OFF): it calls __flt_rounds, which the PS5's
@@ -95,10 +100,12 @@ cp "$jansson/jansson.h" "$out/include/" 2>/dev/null || true
 # time for the SH-4, ARM7, PMX1 and TMS320C82 (not for the Gaelco 3D board's CPUs).
 version=$(git -C "$odin" describe --tags --always 2>/dev/null || echo unknown)
 libretro_include=${LIBRETRO_INCLUDE:-$root/third_party/swanstation/dep/libretro-common/include}
+vulkan_include=${VULKAN_INCLUDE:-$root/.deps/native/radv-release/include}
+[[ -f $vulkan_include/vulkan/vulkan.h ]] || { echo "no Vulkan headers in $vulkan_include (set VULKAN_INCLUDE)" >&2; exit 2; }
 common=(-O3 -DNDEBUG -fPIC -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-stack-protector
     -march=znver2 -mtune=znver2 -DHAVE_STDINT_H -DDTOA_ENABLED=0 -DZ7_ST
-    "-DODIN_CORE_VERSION=\"$version\""
-    -I"$odin/src" -I"$odin/src/miniz" -I"$odin/src/lzma" -I"$out/include" -I"$jansson" -I"$libretro_include")
+    "-DODIN_CORE_VERSION=\"$version\"" -DODIN_NO_SDL -DVK_ENABLE_BETA_EXTENSIONS
+    -I"$out/patched/src" -I"$odin/src" -I"$odin/src/miniz" -I"$odin/src/lzma" -I"$out/include" -I"$jansson" -I"$libretro_include" -I"$vulkan_include")
 
 mkdir -p "$out/obj"
 stamp="$version $( (printf '%s ' "${common[@]}" "${cxx[@]}"; cat "$root/cores/odin/ps5_exec_shim.h" "$root"/cores/odin/patches/*.patch 2>/dev/null) | sha256sum | cut -c1-16)"
@@ -108,10 +115,42 @@ if [[ ! -f $out/obj/.stamp || $(cat "$out/obj/.stamp") != "$stamp" ]]; then
     echo "$stamp" >"$out/obj/.stamp"
 fi
 
+# The renderer's shaders to SPIR-V, as Odin's CMakeLists.txt makes them (glslangValidator), for spirv.S to take in
+glslang=${GLSLANG:-$(command -v glslangValidator || true)}
+[[ -n $glslang ]] || { echo "glslangValidator missing (apt install glslang-tools, or set GLSLANG)" >&2; exit 2; }
+glsl="$odin/src/odin/host/gfx/glsl"
+spirv="$out/spirv"
+mkdir -p "$spirv/glsl"
+shader() { # out stage defines... -- inputs...
+    local to=$1 stage=$2; shift 2
+    local defines=() inputs=()
+    while [[ $1 != -- ]]; do defines+=("$1"); shift; done; shift
+    inputs=("$@")
+    local newest=1
+    [[ -f $to ]] && newest=0 && for i in "${inputs[@]}"; do [[ $i -nt $to ]] && newest=1; done
+    (( newest )) || return 0
+    { echo '#version 450'; for d in "${defines[@]}"; do echo "#define $d"; done; cat "${inputs[@]}"; } |
+        "$glslang" -V --stdin -S "$stage" -o "$to" >/dev/null || { echo "shader $to failed" >&2; exit 1; }
+}
+for s in whole_picture.vert blend.frag compose.vert compose.frag present.frag mesh.vert mesh.geom mesh.frag \
+    image.vert image.frag pmx.vert pmx.geom pmx.frag pmx_sort.frag gaelco3d_draw.vert gaelco3d_draw.frag \
+    gaelco3d_show.frag d3plus_draw.vert d3plus_draw.frag whole_window.vert blur.frag show.frag average.frag sides.frag; do
+    shader "$spirv/glsl/$s.spv" "${s##*.}" -- "$glsl/$s"
+done
+shader "$spirv/glsl/sort.frag.spv" frag 'LISTS_SET 0' -- "$glsl/fragment_lists.glsl" "$glsl/sort.frag"
+shader "$spirv/glsl/mesh_collect.frag.spv" frag 'COLLECT 1' 'LISTS_SET 3' -- "$glsl/fragment_lists.glsl" "$glsl/mesh.frag"
+shader "$spirv/glsl/pmx_native.frag.spv" frag 'NATIVE 1' -- "$glsl/pmx.frag"
+shader "$spirv/glsl/pmx_list.frag.spv" frag 'LIST 1' -- "$glsl/pmx.frag"
+shader "$spirv/glsl/pmx_native_list.frag.spv" frag 'NATIVE 1' 'LIST 1' -- "$glsl/pmx.frag"
+shader "$spirv/glsl/mesh_families.frag.spv" frag 'FAMILIES 1' -- "$glsl/mesh.frag"
+
 echo "==> [odin] building $version (${#sources[@]} files, $jobs jobs)"
 compile() {
     local src=$1 obj=$2
-    if [[ $src == *.cpp ]]; then
+    if [[ $src == *.S ]]; then
+        # spirv.S: the shaders, taken in whole (.incbin) from $out/spirv
+        "${cc[@]}" "${common[@]}" "-Wa,-I,$spirv" -c "$src" -o "$obj"
+    elif [[ $src == *.cpp ]]; then
         # The SH-4 asks the CPU whether it has FMA (__builtin_cpu_supports): compiler-rt's CPU model, which the PS5's
         # libraries lack. Zen 2 has FMA, so the answer is given here.
         local extra=()
@@ -135,7 +174,7 @@ for src in "${sources[@]}"; do
     rel=${src#"$root/"}
     obj="$out/obj/${rel//\//_}.o"
     objects+=("$obj")
-    if [[ ! -f $obj || $src -nt $obj ]]; then
+    if [[ ! -f $obj || $src -nt $obj || ($src == *.S && -n $(find "$spirv" -newer "$obj" -name '*.spv' | head -1)) ]]; then
         compile "$src" "$obj" &
         pids+=($!)
         if (( ${#pids[@]} >= jobs )); then
@@ -166,4 +205,7 @@ echo "==> [odin] $(grep -c '^retro_' "$work/api.txt") libretro functions as odin
 # Odin's game list, among the app's assets (the Makefile's APP_ASSETS_OVERLAY; .gitignore keeps it out of git)
 mkdir -p "$root/systems/odin/assets"
 cp "$odin/odin-games.json" "$root/systems/odin/assets/odin-games.json"
+# and its lists of the mesh programs each Hikaru game draws with, made ready before the game starts
+mkdir -p "$root/systems/odin/assets/shaders"
+cp "$odin"/shaders/*.txt "$root/systems/odin/assets/shaders/"
 echo "==> [odin] $out/libodin.a"

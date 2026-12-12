@@ -16,9 +16,9 @@ inside the Station interface that YmirStation, TurboStation, MegaStation and Cyc
 | Board | Games | State |
 |---|---|---|
 | **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up, Surf Planet). Ball kicks, link and force feedback not in yet. |
-| Gaelco C82 | Rolling Extreme | In the core, not yet tried on a PS5. Its TMS320C82 runs through Odin's x86-64 code generation, given the PS5's executable memory (`cores/odin/ps5_exec_shim.h`). |
+| Gaelco C82 | Rolling Extreme | Runs at full speed on a PS5 (an old dump of `roe.ic17` with one bad bit is repaired on the fly). Its TMS320C82 runs through Odin's x86-64 code generation, given the PS5's executable memory (`cores/odin/ps5_exec_shim.h`). |
 | Gaelco PowerVR | ATV Track, Smashing Drive, Gaelco Football | Not started. Its 3D is drawn on the GPU. |
-| SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Step 1: the board runs (CPUs, sound, controls) with a black screen; its renderer is step 2 ([`docs/HIKARU.md`](docs/HIKARU.md)). Needs the shared sets `hikaru` and `mie`. |
+| SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Runs at full speed (Air Trix). Odin's Vulkan renderer is in, not yet tried on the console ([`docs/HIKARU.md`](docs/HIKARU.md)). Needs the shared sets `hikaru` and `mie`. |
 
 The Gaelco 3D board draws its own picture on the CPU (576 × 432, as Odin does at 1x), so it needs nothing beyond
 what every Station app already has. The other boards need Odin's Vulkan renderer moved onto the Station's

@@ -6,10 +6,11 @@
  *
  * Odin is by Reda Cherif-Touil (https://github.com/Tovarichtch/Odin, GPL-3.0-or-later), in third_party/odin. This
  * file only calls its board (machine/boards/gaelco3d), its game list (odin-games.json) and its ROM loader; the
- * desktop program's host (SDL, its menus, its OpenGL/Vulkan renderers) is left out. Both boards draw their own picture
- * on the CPU (576 x 432, 512 x 384), as Odin does at 1x, so no GPU path is needed for these games.
+ * desktop program's host (SDL, its menus, its OpenGL renderer) is left out. The Gaelco boards draw their own picture
+ * on the CPU (576 x 432, 512 x 384), as Odin does at 1x. The Hikaru is drawn by Odin's Vulkan renderer on the Station
+ * host's GPU, through libretro's Vulkan hardware rendering (vk_create_device, vk_hand_over).
  *
- * Not yet: Hikaru and the PowerVR board (ATV Track, Smashing Drive); Football Power's ball kicks
+ * Not yet: the PowerVR board (ATV Track, Smashing Drive); Football Power's ball kicks
  * (Odin's BallKick); the cabinet link; force feedback; the EEPROM/NAND settings Odin keeps in kept.bin.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -31,6 +32,10 @@
 
 #include "libretro.h"
 
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#include "libretro_vulkan.h"
+
 #include "odin/host/app/games.hpp"
 #include "odin/host/app/rom_files.hpp"
 #include "odin/host/audio/dac_stage.hpp"
@@ -40,6 +45,11 @@
 #include "odin/machine/boards/hikaru/hikaru_gpu.hpp"
 #include "odin/machine/boards/hikaru/hikaru_draw.hpp"
 #include "odin/machine/boards/rollext/rollext.hpp"
+#include "odin/machine/core/state_file.hpp"
+#include "odin/host/gfx/host_graphics.hpp"
+#include "odin/host/gfx/vk_common.hpp"
+#include "odin/host/renderer/hikaru/drawing.hpp"
+#include "odin/host/renderer/hikaru/renderer.hpp"
 
 namespace {
 
@@ -90,6 +100,10 @@ struct Board {
 	virtual bool load_state(const std::string &path) = 0;
 	virtual void set_switches(const std::array<uint16_t, 4> &switches) = 0;
 	virtual void set_analog(const std::array<uint8_t, 4> &analog) = 0;
+	/* A board drawn on the GPU (Hikaru): its renderer, made on the host's card (context_reset) and gone with it */
+	virtual bool draws_on_gpu() const { return false; }
+	virtual void attach_renderer(odin::HostGraphics *) {}
+	virtual bool drew() const { return false; } /* the last frame went to the card's window image */
 	unsigned width = 0, height = 0;
 	double fps = 60, sample_rate = 44100;
 	/* The cabinet's own pins: the coin, SERVICE and TEST */
@@ -132,6 +146,79 @@ struct RollextBoard final : Board {
 	std::vector<int16_t> front;
 };
 
+/* The host's Vulkan (libretro's hardware rendering, src/core/host.c): the core asks for a Vulkan context when a board
+ * draws on the GPU, makes its device on the host's card through the negotiation (create_device: Odin's own features
+ * and extensions, vk::Context::make_on), and hands the window image of Odin's drawing over each frame (set_image).
+ * The device is the host's once made: its screen moves onto it and keeps it after the game. */
+std::unique_ptr<odin::vk::Context> vk_card;
+const retro_hw_render_interface_vulkan *vk_host;
+bool hw_asked;
+
+bool vk_create_device(retro_vulkan_context *context, VkInstance instance, VkPhysicalDevice gpu, VkSurfaceKHR surface,
+                      PFN_vkGetInstanceProcAddr get_instance_proc_addr, const char **extensions, unsigned extension_count,
+                      const char **, unsigned, const VkPhysicalDeviceFeatures *)
+{
+	std::string why;
+	vk_card = odin::vk::Context::make_on(get_instance_proc_addr, instance, gpu, surface, extensions, extension_count, why);
+	if (!vk_card) {
+		say(RETRO_LOG_ERROR, "Odin can't draw on this GPU: %s", why.c_str());
+		return false;
+	}
+	context->gpu = vk_card->gpu();
+	context->device = vk_card->device();
+	context->queue = vk_card->queue();
+	context->queue_family_index = vk_card->queue_family();
+	context->presentation_queue = vk_card->queue();
+	context->presentation_queue_family_index = vk_card->queue_family();
+	say(RETRO_LOG_INFO, "Vulkan: %s, Vulkan %u.%u, geometry shaders %s, depth format %d", vk_card->name().c_str(),
+	    VK_API_VERSION_MAJOR(vk_card->api_version()), VK_API_VERSION_MINOR(vk_card->api_version()),
+	    vk_card->geometry_shaders() ? "yes" : "no", static_cast<int>(vk_card->depth_format()));
+	return true;
+}
+
+const retro_hw_render_context_negotiation_interface_vulkan vk_negotiation = {
+	RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN,
+	RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION,
+	nullptr,
+	vk_create_device,
+	nullptr,
+};
+
+/* Odin's HostGraphics, the door between its renderer and the card, with only what the renderer uses: its Drawing.
+ * The window, the bezel, the menus and the blurs are the Station host's. */
+struct LibretroGraphics final : odin::HostGraphics {
+	explicit LibretroGraphics(odin::vk::Context &card) : card(card) {}
+	odin::vk::Context &card;
+	std::string card_name = card.name();
+	const std::string &name() const override { return card_name; }
+	bool vulkan() const override { return true; }
+	const char *api() const override { return "Vulkan"; }
+	void take_thread() override {}
+	void leave_thread() override {}
+	void clear_window(unsigned, unsigned) override {}
+	void show_window() override {}
+	bool set_waits(bool) override { return false; }
+	void read(odin::HostPicture, unsigned, unsigned, uint8_t *) override {}
+	odin::HostImage make_image(const SDL_Surface &, bool) override { return {}; }
+	void forget_image(odin::HostImage) override {}
+	void draw_bezel(odin::HostImage, unsigned, unsigned) override {}
+	void draw_blurred_sides(odin::HostPicture, odin::PictureRect, unsigned, unsigned) override {}
+	void draw_white_border(odin::PictureRect, unsigned, unsigned, unsigned) override {}
+	void blur_background(odin::HostPicture) override {}
+	void blur_window(unsigned, unsigned) override {}
+	void draw_background(unsigned, unsigned, unsigned, unsigned, float) override {}
+	void start_ui() override {}
+	void draw_ui(ImDrawData *, unsigned, unsigned, const char *) override {}
+	void stop_ui() override {}
+	uint64_t ui_image(odin::HostImage) const override { return 0; }
+	void ui_blocks(ImDrawList *, bool) const override {}
+	void ui_levels(ImDrawList *, bool) const override {}
+	std::unique_ptr<odin::Drawing> make_drawing() override { return odin::Drawing::make_vk(card); }
+};
+std::unique_ptr<LibretroGraphics> vk_graphics;
+
+std::string assets_folder, saves_folder; /* the core's assets (the game list, Odin's shader lists), the saves */
+
 /* SEGA Hikaru (main.cpp's play loop, without its Display): the board's CPUs, sound and JVS cabinet run, but its
  * 3D and 2D are drawn by Odin's renderer, which isn't in the core yet: the picture stays black. Its controls come
  * through the panel the board reads (HikaruPad), not through switches and ADC channels. */
@@ -141,14 +228,34 @@ struct HikaruBoard final : Board {
 	/* As Odin's renderer does around each frame (Renderer::begin_frame, take_frame): the GPU's display list starts
 	 * over. Without it the list only grows, by every frame's vertices, until memory runs out (Air Trix: a crash in
 	 * operator new about a minute in). */
-	void run_frame() override
-	{
-		odin::Antarctic &gpu = board->gpu().antarctic();
-		gpu.begin_list();
-		board->run_frame();
-		gpu.end_open_mesh();
-	}
+	void run_frame() override;
 	const std::vector<uint32_t> &picture() const override { return black; }
+	bool draws_on_gpu() const override { return true; }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return renderer != nullptr; }
+	/* What the board tells its screen, for Odin's renderer (Odin's Display) */
+	struct Screen final : odin::HikaruScreen {
+		odin::Renderer *renderer = nullptr;
+		void list_launched() override
+		{
+			if (renderer)
+				renderer->launch();
+		}
+		void before_texture_write(unsigned bank, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override
+		{
+			if (renderer)
+				renderer->invalidate_textures(bank, x, y, w, h);
+		}
+		void before_memory_changes() override {}
+		void memory_changed() override
+		{
+			if (renderer)
+				renderer->invalidate_textures(-1);
+		}
+		bool save_pictures(odin::StateFile &state) override;
+		bool load_pictures(odin::StateFile &state) override;
+	} screen;
+	std::unique_ptr<odin::Renderer> renderer;
 	const std::vector<int16_t> &sound() const override { return board->sound(false); }
 	bool save_state(const std::string &path) override { return board->save_state(path); }
 	bool load_state(const std::string &path) override { return board->load_state(path); }
@@ -379,6 +486,7 @@ HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const s
 {
 	pad.controls = game.controls;
 	board->set_panel(&pad);
+	board->set_screen(&screen);
 	if (!saves.empty())
 		board->keep_in(odin::SaveFolder(saves + "/" + game.name));
 	board->reset();
@@ -387,6 +495,139 @@ HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const s
 	black.assign(size_t{ width } * height, 0xFF000000u);
 	fps = 1e9 / static_cast<double>(board->frame_nanoseconds());
 	sample_rate = 44100; /* the AICA's */
+}
+
+/* A frame as Odin's play loop runs it (session.cpp, Display): the renderer's display list started, the board's frame,
+ * then what it left drawn into the card's window image at the hardware's size. Without a renderer the display list
+ * still starts over each frame: else it only grows, by every frame's vertices, until memory runs out (Air Trix: a
+ * crash in operator new about a minute in). */
+void HikaruBoard::run_frame()
+{
+	if (!renderer) {
+		odin::Antarctic &gpu = board->gpu().antarctic();
+		gpu.begin_list();
+		board->run_frame();
+		gpu.end_open_mesh();
+		return;
+	}
+	renderer->begin_frame();
+	board->run_frame();
+	renderer->take_frame(board->frame(), odin::Renderer::WIDTH, odin::Renderer::HEIGHT);
+	renderer->draw_frame();
+	renderer->frame_shown();
+}
+
+/* The renderer on the host's card (null: none, the card is going); the mesh programs of the game made ready first,
+ * from Odin's list for it and the one kept from earlier runs, so that the game does not stutter when it first draws
+ * with each */
+void HikaruBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	screen.renderer = nullptr;
+	renderer.reset();
+	if (!graphics)
+		return;
+	odin::Renderer::Memory memory;
+	memory.fb = board->framebuffer_ram();
+	memory.fb_writes = &board->framebuffer_writes();
+	memory.texram[0] = board->texture_ram(0);
+	memory.texram[1] = board->texture_ram(1);
+	odin::Renderer::Options options{};
+	const std::string &game = board->game_name();
+	if (!assets_folder.empty())
+		if (FILE *f = std::fopen((assets_folder + "/shaders/" + game + ".txt").c_str(), "rb")) {
+			std::fclose(f);
+			options.programs_seed = assets_folder + "/shaders/" + game + ".txt";
+		}
+	if (!saves_folder.empty()) {
+		std::error_code error;
+		std::filesystem::create_directories(saves_folder + "/odin-shaders", error);
+		std::filesystem::create_directories(saves_folder + "/odin-programs", error);
+		options.programs_kept = saves_folder + "/odin-shaders/" + game + ".txt";
+		options.programs_made = saves_folder + "/odin-programs";
+	}
+	renderer = std::make_unique<odin::Renderer>(*graphics, memory, options);
+	renderer->set_gpu(&board->gpu());
+	screen.renderer = renderer.get();
+	unsigned total = 0;
+	renderer->prepare_programs([&](unsigned done, unsigned all) { total = all; (void)done; });
+	say(RETRO_LOG_INFO, "the Hikaru renderer is on the GPU (%u mesh programs made ready)", total);
+}
+
+/* The pictures the renderer keeps, one item each, then its four counters (Odin's Display::save_pictures); black
+ * ones while there is no renderer, so that a state has the same items either way */
+bool HikaruBoard::Screen::save_pictures(odin::StateFile &state)
+{
+	std::vector<uint8_t> pictures(odin::Renderer::PICTURES * odin::Renderer::PICTURE_SIZE);
+	odin::Renderer::Counters counters = {};
+	if (renderer)
+		renderer->save(pictures, counters);
+	for (unsigned i = 0; i < odin::Renderer::PICTURES; i++)
+		if (!state.put(&pictures[i * odin::Renderer::PICTURE_SIZE], static_cast<uint32_t>(odin::Renderer::PICTURE_SIZE)))
+			return false;
+	return state.put(counters.num_lists) && state.put(counters.shown) && state.put(counters.next) &&
+	       state.put(counters.launched);
+}
+
+bool HikaruBoard::Screen::load_pictures(odin::StateFile &state)
+{
+	std::vector<uint8_t> pictures(odin::Renderer::PICTURES * odin::Renderer::PICTURE_SIZE);
+	odin::Renderer::Counters counters = {};
+	for (unsigned i = 0; i < odin::Renderer::PICTURES; i++)
+		if (!state.get(&pictures[i * odin::Renderer::PICTURE_SIZE], static_cast<uint32_t>(odin::Renderer::PICTURE_SIZE)))
+			return false;
+	if (!state.get(counters.num_lists) || !state.get(counters.shown) || !state.get(counters.next) ||
+	    !state.get(counters.launched))
+		return false;
+	if (renderer)
+		renderer->load(pictures, counters);
+	return true;
+}
+
+/* libretro's context_reset: the host's card is ready (vk_create_device made the device), the renderer goes on it */
+void vk_context_reset()
+{
+	vk_host = nullptr;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vk_host) || !vk_host ||
+	    vk_host->interface_type != RETRO_HW_RENDER_INTERFACE_VULKAN || !vk_card) {
+		say(RETRO_LOG_WARN, "no Vulkan interface from the host: the picture stays black");
+		vk_host = nullptr;
+		return;
+	}
+	vk_graphics = std::make_unique<LibretroGraphics>(*vk_card);
+	if (running)
+		running->board->attach_renderer(vk_graphics.get());
+}
+
+void vk_context_destroy()
+{
+	if (running)
+		running->board->attach_renderer(nullptr);
+	vk_graphics.reset();
+	vk_card.reset();
+	vk_host = nullptr;
+}
+
+/* The frame Odin drew, in the card's window image, to the host: made readable by its shaders, the commands sent,
+ * the image handed over */
+bool vk_hand_over()
+{
+	if (!vk_host || !vk_card)
+		return false;
+	odin::vk::Image &window = vk_card->window_image();
+	if (!window.image)
+		return false;
+	vk_card->barrier(vk_card->commands(), window, odin::vk::SAMPLED);
+	vk_card->end_frame({});
+	retro_vulkan_image image{};
+	image.image_view = window.view;
+	image.image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	image.create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	image.create_info.image = window.image;
+	image.create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	image.create_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+	image.create_info.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+	vk_host->set_image(vk_host->handle, &image, 0, nullptr, vk_card->queue_family());
+	return true;
 }
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
@@ -660,6 +901,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	const std::string name = set_of(info->path);
 
 	apply_env_file(saves);
+	saves_folder = saves;
+	assets_folder = env_folder(RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY);
 	odin::GameList list;
 	if (!list.load(list_path)) {
 		say(RETRO_LOG_ERROR, "can't read the game list %s", list_path.c_str());
@@ -705,6 +948,20 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game);
 	r->frame.assign(size_t{ r->board->width } * r->board->height, 0);
+	/* A board drawn on the GPU asks the host for Vulkan; refused, it runs with a black picture */
+	hw_asked = false;
+	if (r->board->draws_on_gpu()) {
+		retro_hw_render_callback hw{};
+		hw.context_type = RETRO_HW_CONTEXT_VULKAN;
+		hw.version_major = VK_API_VERSION_1_3;
+		hw.context_reset = vk_context_reset;
+		hw.context_destroy = vk_context_destroy;
+		hw_asked = environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw) &&
+		           environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+		                      const_cast<retro_hw_render_context_negotiation_interface_vulkan *>(&vk_negotiation));
+		if (!hw_asked)
+			say(RETRO_LOG_WARN, "the host has no Vulkan for the core: the picture stays black");
+	}
 	r->state_path = (saves.empty() ? folder_of(info->path) : saves) + "/" + name + ".odin-state.tmp";
 	frames_run = 0;
 	running = std::move(r);
@@ -716,9 +973,14 @@ RETRO_API bool retro_load_game_special(unsigned, const struct retro_game_info *,
 
 RETRO_API void retro_unload_game(void)
 {
-	if (running)
+	if (running) {
 		std::remove(running->state_path.c_str());
+		running->board->attach_renderer(nullptr);
+	}
 	running.reset();
+	vk_graphics.reset();
+	vk_card.reset();
+	vk_host = nullptr;
 }
 
 RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
@@ -729,6 +991,8 @@ RETRO_API void retro_reset(void)
 		running->board->reset();
 }
 
+static void send_picture(Running &r);
+
 RETRO_API void retro_run(void)
 {
 	if (!running)
@@ -738,7 +1002,19 @@ RETRO_API void retro_run(void)
 	frames_run++;
 	read_controls(r);
 	r.board->run_frame();
+	if (r.board->drew() && vk_hand_over())
+		video_cb(RETRO_HW_FRAME_BUFFER_VALID, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0);
+	else
+		send_picture(r);
 
+	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
+	if (audio_batch_cb && sound.size() >= 2)
+		audio_batch_cb(sound.data(), sound.size() / 2);
+}
+
+/* A picture drawn on the CPU to the host */
+static void send_picture(Running &r)
+{
 	/* RGBA bytes (R first in memory) to XRGB8888 */
 	const std::vector<uint32_t> &picture = r.board->picture();
 	const size_t n = std::min(picture.size(), r.frame.size());
@@ -747,10 +1023,6 @@ RETRO_API void retro_run(void)
 		r.frame[i] = (p & 0xFFu) << 16 | (p & 0xFF00u) | (p >> 16 & 0xFFu);
 	}
 	video_cb(r.frame.data(), r.board->width, r.board->height, r.board->width * sizeof(uint32_t));
-
-	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
-	if (audio_batch_cb && sound.size() >= 2)
-		audio_batch_cb(sound.data(), sound.size() / 2);
 }
 
 /* Save states: Odin's board writes them to a file, so they go through a scratch file */

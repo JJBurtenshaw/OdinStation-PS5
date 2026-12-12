@@ -2737,7 +2737,13 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
     case RETRO_ENVIRONMENT_SET_HW_RENDER:
     {
         struct retro_hw_render_callback *cb = data;
-        if (core != &SWANSTATION || cb->context_type != RETRO_HW_CONTEXT_VULKAN || !vkp_describe()[0])
+        /* SwanStation; OdinStation's core for the Hikaru, whose renderer is Odin's Vulkan one */
+#if defined(STATION_ODIN)
+        const bool renders = core == &SWANSTATION || core == &ODIN;
+#else
+        const bool renders = core == &SWANSTATION;
+#endif
+        if (!renders || cb->context_type != RETRO_HW_CONTEXT_VULKAN || !vkp_describe()[0])
             return false;
         hw = *cb;
         hw_requested = true;

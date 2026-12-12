@@ -38,3 +38,4 @@ assets/*-titles-index.txt
 third_party/cereal/
 ymirstation-kit/
 systems/odin/assets/odin-games.json
+systems/odin/assets/shaders/
