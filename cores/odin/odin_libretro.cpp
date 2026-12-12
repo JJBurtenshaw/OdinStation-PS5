@@ -416,13 +416,14 @@ std::optional<unsigned> pad_button(const std::string &name)
 
 std::optional<unsigned> role_button(Role role)
 {
+	/* (a second lever's switches, Role::STICK2_*: the right stick alone, control_pressed; the D-pad is the first's) */
 	switch (role) {
 	case Role::START: return RETRO_DEVICE_ID_JOYPAD_START;
 	case Role::SERVICE: return RETRO_DEVICE_ID_JOYPAD_R3;
-	case Role::UP: case Role::STICK_UP: case Role::STICK2_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
-	case Role::DOWN: case Role::STICK_DOWN: case Role::STICK2_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
-	case Role::LEFT: case Role::STICK_LEFT: case Role::STICK2_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
-	case Role::RIGHT: case Role::STICK_RIGHT: case Role::STICK2_RIGHT: return RETRO_DEVICE_ID_JOYPAD_RIGHT;
+	case Role::UP: case Role::STICK_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
+	case Role::DOWN: case Role::STICK_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
+	case Role::LEFT: case Role::STICK_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
+	case Role::RIGHT: case Role::STICK_RIGHT: return RETRO_DEVICE_ID_JOYPAD_RIGHT;
 	case Role::BUTTON1: return RETRO_DEVICE_ID_JOYPAD_B;
 	case Role::BUTTON2: return RETRO_DEVICE_ID_JOYPAD_A;
 	case Role::BUTTON3: return RETRO_DEVICE_ID_JOYPAD_Y;
@@ -459,6 +460,27 @@ bool control_pressed(const GameControl &control)
 	for (const std::string &name : control.pad)
 		if (const std::optional<unsigned> id = pad_button(name); id && pressed(port, *id))
 			return true;
+	/* a lever's switches: the D-pad, and its stick pushed past halfway (Virtual-On Force's twin sticks: the left
+	 * lever on the left stick, the right one on the right stick) */
+	const auto pushed = [&](unsigned index, unsigned axis, int sign) {
+		return input_state_cb(port, RETRO_DEVICE_ANALOG, index, axis) * sign > 0x4000;
+	};
+	constexpr unsigned L = RETRO_DEVICE_INDEX_ANALOG_LEFT, R = RETRO_DEVICE_INDEX_ANALOG_RIGHT;
+	constexpr unsigned X = RETRO_DEVICE_ID_ANALOG_X, Y = RETRO_DEVICE_ID_ANALOG_Y;
+	bool stick = false;
+	switch (control.role) {
+	case Role::STICK_UP: stick = pushed(L, Y, -1); break;
+	case Role::STICK_DOWN: stick = pushed(L, Y, 1); break;
+	case Role::STICK_LEFT: stick = pushed(L, X, -1); break;
+	case Role::STICK_RIGHT: stick = pushed(L, X, 1); break;
+	case Role::STICK2_UP: stick = pushed(R, Y, -1); break;
+	case Role::STICK2_DOWN: stick = pushed(R, Y, 1); break;
+	case Role::STICK2_LEFT: stick = pushed(R, X, -1); break;
+	case Role::STICK2_RIGHT: stick = pushed(R, X, 1); break;
+	default: break;
+	}
+	if (stick)
+		return true;
 	if (const std::optional<unsigned> id = role_button(control.role))
 		return pressed(port, *id);
 	return false;

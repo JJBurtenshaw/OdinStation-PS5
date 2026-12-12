@@ -286,7 +286,8 @@ int controls_gun_for(const Game *g, const Settings *s)
      * aiming; Automatic: the games with a gun's sight in Odin's list) */
     if (s->lightgun == 1 || !g)
         return 0;
-    return s->lightgun == 2 || strstr(g->title, "Brave Firefighters") ? 1 : 0;
+    return strstr(g->title, "Brave Firefighters") ? 1 : 0; /* the one game with a gun's sight: never another (Virtual-On
+                                                            * Force's twin sticks are the sticks) */
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */

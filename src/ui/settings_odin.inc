@@ -21,7 +21,7 @@ static const Row ODIN_PADS[] = {
 static const char *const ODIN_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row ODIN_AIM[] = {
-    {NULL, "Gyro aiming", "Brave Firefighters' nozzle aimed by tilting the controller (its motion sensor) instead of the left stick; {R3} centres it where you point. Automatic: on in the games with a gun's sight.",
+    {NULL, "Gyro aiming", "Brave Firefighters' nozzle aimed by tilting the controller (its motion sensor) instead of the left stick; {R3} centres it where you point. Automatic and On: Brave Firefighters only, the one game with a gun's sight.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), ODIN_GYRO, 3, 0, NULL},
     STATION_CROSSHAIR_ROWS,
 };
