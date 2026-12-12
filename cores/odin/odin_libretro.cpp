@@ -51,6 +51,10 @@
 #include "odin/host/renderer/hikaru/drawing.hpp"
 #include "odin/host/renderer/hikaru/renderer.hpp"
 
+namespace odin {
+std::vector<uint8_t> &state_memory(); /* machine/core/state_file.cpp, as cores/odin/patches/state-in-memory.patch has it */
+}
+
 namespace {
 
 using odin::Game;
@@ -276,7 +280,7 @@ struct Running {
 	unsigned coin = 0;
 	bool coin_was = false;
 	std::vector<uint32_t> frame; /* XRGB8888 */
-	std::string state_path;      /* save_state/load_state take a file: a scratch file in the save folder */
+	std::string state_path;      /* the scratch file of earlier builds' states, removed when the game ends */
 };
 
 std::unique_ptr<Running> running;
@@ -1025,40 +1029,42 @@ static void send_picture(Running &r)
 	video_cb(r.frame.data(), r.board->width, r.board->height, r.board->width * sizeof(uint32_t));
 }
 
-/* Save states: Odin's board writes them to a file, so they go through a scratch file */
-static std::vector<uint8_t> state_bytes()
+/* Save states: Odin's board writes them as a file would be, into memory (the path "memory:",
+ * cores/odin/patches/state-in-memory.patch), not through a scratch file on the disk: the host writes them itself.
+ * The size is measured by saving a whole state, so the state saved for the size is kept for a save of the same
+ * frame that follows. */
+static std::vector<uint8_t> last_state;
+static unsigned long long last_state_frame = ~0ull;
+
+static bool save_now()
 {
-	std::vector<uint8_t> bytes;
-	if (!running || !running->board->save_state(running->state_path))
-		return bytes;
-	if (FILE *f = std::fopen(running->state_path.c_str(), "rb")) {
-		std::fseek(f, 0, SEEK_END);
-		const long size = std::ftell(f);
-		std::fseek(f, 0, SEEK_SET);
-		if (size > 0) {
-			bytes.resize(static_cast<size_t>(size));
-			if (std::fread(bytes.data(), 1, bytes.size(), f) != bytes.size())
-				bytes.clear();
-		}
-		std::fclose(f);
-	}
-	return bytes;
+	if (!running)
+		return false;
+	if (last_state_frame == frames_run && !last_state.empty())
+		return true;
+	last_state.clear();
+	if (!running->board->save_state("memory:"))
+		return false;
+	last_state.swap(odin::state_memory());
+	last_state_frame = frames_run;
+	return !last_state.empty();
 }
 
 RETRO_API size_t retro_serialize_size(void)
 {
-	const size_t size = state_bytes().size();
-	return size ? size + 64 * 1024 : 0; /* room for a state that grows a little */
+	return save_now() ? last_state.size() + sizeof(uint32_t) + 64 * 1024 : 0; /* room for a state that grows a little */
 }
 
 RETRO_API bool retro_serialize(void *data, size_t size)
 {
-	const std::vector<uint8_t> bytes = state_bytes();
-	if (bytes.empty() || bytes.size() + sizeof(uint32_t) > size)
+	if (!save_now() || last_state.size() + sizeof(uint32_t) > size)
 		return false;
-	const uint32_t length = static_cast<uint32_t>(bytes.size());
+	const uint32_t length = static_cast<uint32_t>(last_state.size());
 	std::memcpy(data, &length, sizeof(length));
-	std::memcpy(static_cast<uint8_t *>(data) + sizeof(length), bytes.data(), bytes.size());
+	std::memcpy(static_cast<uint8_t *>(data) + sizeof(length), last_state.data(), last_state.size());
+	last_state.clear();
+	last_state.shrink_to_fit();
+	last_state_frame = ~0ull;
 	return true;
 }
 
@@ -1070,12 +1076,14 @@ RETRO_API bool retro_unserialize(const void *data, size_t size)
 	std::memcpy(&length, data, sizeof(length));
 	if (length == 0 || length > size - sizeof(length))
 		return false;
-	FILE *f = std::fopen(running->state_path.c_str(), "wb");
-	if (!f)
-		return false;
-	const bool written = std::fwrite(static_cast<const uint8_t *>(data) + sizeof(length), 1, length, f) == length;
-	std::fclose(f);
-	return written && running->board->load_state(running->state_path);
+	std::vector<uint8_t> &memory = odin::state_memory();
+	const uint8_t *bytes = static_cast<const uint8_t *>(data) + sizeof(length);
+	memory.assign(bytes, bytes + length);
+	const bool loaded = running->board->load_state("memory:");
+	memory.clear();
+	memory.shrink_to_fit();
+	last_state_frame = ~0ull;
+	return loaded;
 }
 
 RETRO_API void retro_cheat_reset(void) {}
