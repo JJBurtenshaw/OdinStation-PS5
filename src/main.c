@@ -1384,8 +1384,9 @@ void app_rescan(void)
             roots[root_count++] = plain;
             roots[root_count++] = games;
         }
-    /* Settings > System > SwanStationPS5 > Games folder on drives: that name on every drive at once, as the drive's
-     * number changes with the ones plugged in */
+    /* The system's folder name on every drive at once (/mnt/usb0/md...), as the drive's number changes with the ones
+     * plugged in: usb_folder, no longer in Settings (Games folders took its place) but kept as saved, so a name chosen
+     * before still finds its games */
     if (app.global.usb_folder[0])
         for (int u = 0; u < DRIVE_COUNT; ++u)
         {

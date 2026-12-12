@@ -86,7 +86,6 @@ enum Special
     SP_PROFILE,
     SP_WHO,
     SP_HDTEX, /* drives the two core options for texture packs */
-    SP_USBFOLDER, /* the games folder on USB drives, typed */
     SP_NFSHARES,  /* the NFS servers that hold games, typed */
     SP_GAMEFOLDERS, /* folders of the user's own to look for games in, by full path, typed */
     SP_DRIVES,    /* the extended and USB drives found, with their free space */
@@ -415,13 +414,11 @@ static const Row SYSTEM[] = {
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(install_to_ext), OFF_ON, 2, 0},
     {NULL, "Restart after a game", "Closing a game starts " SwanStationPS5_TITLE " again, which gives back all the memory the game used.", K_TOGGLE,
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(restart_after_game), OFF_ON, 2, 0},
-    {NULL, "Games folder on drives", "A folder name to look for games in on drives. It is looked for on /mnt/ext0/, /mnt/ext1/ and /mnt/usb0/ to /mnt/usb7/ at once, as the number changes with the drives plugged in: " STATION_USB_FOLDER " searches /mnt/usb0/" STATION_USB_FOLDER ", /mnt/usb1/" STATION_USB_FOLDER " and so on. Leave it empty to turn it off.",
-     K_ACTION, APPLY_NOW, SP_USBFOLDER, true, NO_FIELD, NULL, 0, 0},
-    {NULL, "Games folders", "Folders of your own to look for games in, by their full path: on the console (/data/roms) or on one drive (/mnt/usb0/roms). The list, to add one, change one or take one off. The folders in them are looked in too. These are added to the Games folder on drives.",
+    {NULL, "Games folders", "Folders of your own to look for games in, by their full path: on the console (/data/roms) or on one drive (/mnt/usb0/roms). The list, to add one, change one or take one off. The folders in them are looked in too.",
      K_ACTION, APPLY_NOW, SP_GAMEFOLDERS, true, NO_FIELD, NULL, 0, 0},
     {NULL, "NFS shares", "Games on NFS servers of your network: the list of their nfs:// addresses, to add one, change one or take one off. Example: nfs://192.168.1.85/" STATION_USB_FOLDER ". The shelf lists them like a drive's; only " SwanStationPS5_TITLE " sees them. The server has to export the folder to the console. Rescan library connects the ones that did not.",
      K_ACTION, APPLY_NOW, SP_NFSHARES, true, NO_FIELD, NULL, 0, 0},
-    {NULL, "NTFS disks", "Games on a USB disk formatted as NTFS, read straight from the disk and never copied. The shelf lists the Games folder on drives (and " SwanStationPS5_TITLE "/games) of each disk; only " SwanStationPS5_TITLE " sees them. Rescan library looks for disks plugged in after the start. A disk Windows left in Fast Startup may not show its latest changes.", K_TOGGLE,
+    {NULL, "NTFS disks", "Games on a USB disk formatted as NTFS, read straight from the disk and never copied. The shelf lists the " STATION_USB_FOLDER "/ and " SwanStationPS5_TITLE "/games folders of each disk; only " SwanStationPS5_TITLE " sees them. Rescan library looks for disks plugged in after the start. A disk Windows left in Fast Startup may not show its latest changes.", K_TOGGLE,
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(ntfs_enabled), OFF_ON, 2, 0},
     {NULL, "Load whole disc into memory", "A disc game on an NFS share: after what the game reads next, the rest of its image is read too, until it is all in memory (up to 1 GB), so no later read waits for the server: no hitch when a game jumps across its disc. Off: only what is just ahead (128 MB). Nothing is written to the console; it is let go when the game ends.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(nfs_whole_disc), OFF_ON, 2, 0},
@@ -1759,7 +1756,6 @@ static const char *value_label(const Row *r, char *buf, size_t size)
 #else
     case SP_HOTKEYS: return tr("{Touchpad} + {R2} / {L2}");
 #endif
-    case SP_USBFOLDER: return app.global.usb_folder[0] ? app.global.usb_folder : tr("Off");
     case SP_GAMEFOLDERS:
     {
         int folders = 0;
@@ -2918,7 +2914,7 @@ static void draw_rows(void)
         }
         case K_ACTION:
             icon_draw(ICON_CHEVRON_RIGHT, right - 36, ry + 21, 34, TH_TEXT_SOFT);
-            if (r->special == SP_UPDATE || r->special == SP_USBFOLDER || r->special == SP_NFSHARES ||
+            if (r->special == SP_UPDATE || r->special == SP_NFSHARES ||
                 r->special == SP_GAMEFOLDERS || r->special == SP_DRIVES_PAGE)
                 text_draw_fit(right - 50, ry + 24, 22, FONT_REGULAR, TH_TEXT_SOFT, ALIGN_RIGHT, w - 520,
                               value_label(r, buf, sizeof(buf)));
@@ -2942,32 +2938,6 @@ static void draw_rows(void)
 }
 
 /* The text typed for the USB folder: without slashes at its ends or spaces around, no ".." */
-static void usb_folder_set(const char *text);
-
-/* the setup's Games folder on drives (ui/setup_screen.c) */
-void settings_usb_folder_set(const char *text)
-{
-    usb_folder_set(text);
-}
-
-static void usb_folder_set(const char *text)
-{
-    char name[sizeof(app.global.usb_folder)];
-    str_copy(name, sizeof(name), text);
-    size_t start = 0, end = strlen(name);
-    while (start < end && (name[start] == '/' || name[start] == ' '))
-        ++start;
-    while (end > start && (name[end - 1] == '/' || name[end - 1] == ' '))
-        --end;
-    name[end] = '\0';
-    memmove(name, name + start, end - start + 1);
-    if (strstr(name, ".."))
-        name[0] = '\0';
-    str_copy(app.global.usb_folder, sizeof(app.global.usb_folder), name);
-    str_copy(app.settings.usb_folder, sizeof(app.settings.usb_folder), name);
-    app_save_settings();
-    app_rescan();
-}
 
 void settings_nfs_shares_set(const char *text)
 {
@@ -3107,12 +3077,6 @@ static void activate(const Row *r)
         S.folders = true;
         S.nfs_cursor = 0;
         S.nfs_y = 0;
-        return;
-    case SP_USBFOLDER:
-        sfx_play(SFX_SELECT);
-        textinput_open(SCREEN_SETTINGS, "Games folder on drives",
-                       "Type the folder name: games are looked for on /mnt/ext0/, /mnt/ext1/ and /mnt/usb0/ to /mnt/usb7/",
-                       app.global.usb_folder, usb_folder_set);
         return;
 #if defined(STATION_ARCADE_SHELF)
     case SP_EXPORT_ART:
