@@ -281,6 +281,12 @@ int controls_gun_for(const Game *g, const Settings *s)
     if (s->md_gun == 1)
         return 1;
     return strstr(g->title, "Missile Defense") ? 1 : 0; /* the one 3D game made for it */
+#elif defined(STATION_ODIN)
+    /* OdinStation: Brave Firefighters' nozzle aimed by tilting player 1's controller (Settings > Controls > Gyro
+     * aiming; Automatic: the games with a gun's sight in Odin's list) */
+    if (s->lightgun == 1 || !g)
+        return 0;
+    return s->lightgun == 2 || strstr(g->title, "Brave Firefighters") ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -459,7 +465,11 @@ static void update_gun(PadState *p, float dt)
     p->gun_x = clamp16(C.x * 32767.0f);
     const float crop = plat_game_crop();
     p->gun_y = clamp16(((crop + (C.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
+#if defined(STATION_ODIN)
+    p->gun_offscreen = C.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
+#else
     p->gun_offscreen = C.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
+#endif
 }
 
 /* ---------------------------------------------------------------- the crosshair */

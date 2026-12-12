@@ -14,7 +14,7 @@
 #include "../config.h"
 #include "../core/host.h"
 #include "../covers.h"
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #include "../embed.h" /* the host's games: their controls */
 #endif
 #include "../net.h"
@@ -80,7 +80,7 @@
 #define SIDE_GAP 400.0f  /* centre to the first neighbour */
 #define STACK_GAP 120.0f /* between further neighbours */
 #define SIDE_SCALE 0.74f
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #define CASE_SIDE_GAP 580.0f  /* Supermodel's posters: well clear of the selected one */
 #elif defined(STATION_STEREO)
 #define CASE_SIDE_GAP 470.0f  /* StereoStation's: its first neighbours clear of the selected case's sides */
@@ -91,7 +91,7 @@
 #else
 #define CASE_SIDE_GAP 520.0f  /* the same, with 3D cases: apart enough to see the side of the first neighbour */
 #endif
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #define CASE_STACK_GAP 135.0f /* (spread out to the screen's edges) */
 #elif defined(STATION_VB)
 #define CASE_STACK_GAP 110.0f
@@ -122,7 +122,7 @@ static bool shelf_cases(void);
 /* Details: the game has a box back to turn the case round to (Triangle) */
 static bool has_back(const Game *g)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     (void)g;
     return false; /* (the shelf's title screens have no back) */
 #else
@@ -227,7 +227,7 @@ static bool launch_is_cart(int game)
 
 static bool launch_animated(int game)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     (void)game;
     return true; /* the poster gives way to its cabinet (draw_poster) */
 #endif
@@ -248,7 +248,7 @@ static int selected_game(void);
 
 static float launch_total(void)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     return POSTER_TIME + LAUNCH_TIME;
 #endif
     return launch_animated(selected_game()) ? disc_time() + LAUNCH_TIME : LAUNCH_TIME;
@@ -642,7 +642,7 @@ const char *shelf_game_title(const Game *g)
     return display_title(g);
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* "Joystick, 3 buttons", "Light gun"...: the game's cabinet controls, as the host knows them; "" when unknown */
 void shelf_controls_tag(const Game *g, char *out, size_t size)
 {
@@ -658,7 +658,7 @@ void shelf_controls_tag(const Game *g, char *out, size_t size)
 void shelf_folder_tag(const Game *g, char *out, size_t size)
 {
     const char *p = g->path;
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
     /* Supermodel's shelf: the game's own folder, as Details shows it ('/data/supermodel/roms'), or its NFS server */
     if (!strncmp(p, "/nfs/", 5))
     {
@@ -818,7 +818,7 @@ static void make_backdrop(uint8_t *grey, int W, int H, int style, bool light)
         }
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 unsigned char *stbi_load(char const *filename, int *x, int *y, int *comp, int req_comp);
 void stbi_image_free(void *retval_from_stbi_load);
 
@@ -851,7 +851,7 @@ static PlatTexture *wallpaper_texture(void)
 
 void shelf_backdrop(void)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     PlatTexture *wall = app.global.background == 2 ? NULL : wallpaper_texture();
     if (wall)
     {
@@ -1094,7 +1094,7 @@ static int station_case_style(void)
 /* a square case's height on the shelf, over COVER_H (see TALL_CASE_H) */
 static float case_base(void)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     return 0.86f; /* (StereoStation's: its posters as tall as a snap case) */
 #endif
 #if defined(STATION_BOXES)
@@ -1121,7 +1121,7 @@ static float case_base(void)
  * where cases are kept small on the shelf to leave room for tall ones (not TurboStation's, nor CycleStation's boxes) */
 #define DETAILS_ROOM 1.36f /* the tallest a case grows to in Details, over COVER_H: clear of the header */
 static float details_grow_next = 1.0f;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* the selected picture a tenth larger than the others, coming as it reaches the middle (it may overlap those
  * beside it: it is drawn last) */
 #define POSTER_SELECTED_GROW 0.10f
@@ -1158,7 +1158,7 @@ static float details_grow(const Game *g, PlatTexture *tex, float det)
  * as the eyes' pictures' difference in canvas pixels (the cases' own depth is case3d.c's) */
 #define SHELF_DEPTH_PX 60.0f
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* Supermodel's shelf, as StereoStation's arcade games: each game stands on the shelf as a poster in a thin black frame,
  * its flyer (the cover art: Skraper's box2dfront and the like), or, with none, one made from its name, maker and year.
  * Turned like the cases beside the selected one, in the same perspective. As it starts (or Triangle opens it in
@@ -1581,7 +1581,7 @@ static void draw_case(PlatTexture *tex, const Game *g, float cx, float cy, float
     case3d_lighting(app.global.case_lighting);
     case3d_floor_shadow(theme.faint_floor_shadow ? 0.45f : 1.0f); /* Grayrat, Saturn: a fainter patch on the floor */
     case3d_matte(tex == no_cover_icon()); /* the picture of a game without a cover is lit like paper */
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     (void)w, (void)pitch;
     draw_poster(tex, g, cx, table, h * poster_grow_next, yaw, tint, selected);
     poster_grow_next = 1.0f;
@@ -1789,7 +1789,7 @@ static void draw_details(const Game *g, float t)
                                              "The covers folder", "Downloaded (libretro-thumbnails)"};
     const int from = covers_source((int)(g - app.library.games));
     const char *cover_from = tr(COVER_FROM[from >= 0 && from <= COVER_FROM_DOWNLOAD ? from : 0]);
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
     /* an arcade game: its board, who made it and when, and how many versions (its sets) */
     char year[16] = "", versions[32] = "1";
     if (g->year > 0)
@@ -1811,7 +1811,7 @@ static void draw_details(const Game *g, float t)
         snprintf(made, sizeof(made), "%d  \xc2\xb7  %s", about->year, about->developer);
 #endif
     struct { const char *label; const char *value; int icon; } all_rows[] = {
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
         {"Board", g->board[0] ? g->board : tr("Unknown"), ICON_CPU},
         {"Made by", g->maker[0] ? g->maker : tr("Unknown"), ICON_USER},
         {"Released", year[0] ? year : tr("Unknown"), ICON_CLOCK},
@@ -1920,7 +1920,7 @@ static void draw_details(const Game *g, float t)
         }
     }
 #endif
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
     /* a line about the game, under the rows (wrapped, as many lines as fit above the pictures) */
     if (g->about[0])
     {
@@ -1951,7 +1951,7 @@ static void draw_details(const Game *g, float t)
         }
     }
 #endif
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     /* a moment of play (Skraper's screenshot): the shelf already shows the title screen */
     {
         const float ph = 300.0f, pw = ph * (4.0f / 3.0f), py = y + DETAILS_TEXT_END + 14;
@@ -2001,7 +2001,7 @@ static void draw_details(const Game *g, float t)
         config_load_game(&s, &app.global, own);
         tip_count = tips_for(g, &s, tips, 3);
     }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     tip_count = 0; /* (no room under the screenshot; and the tips are about discs and their settings) */
 #endif
     for (int i = 0; i < tip_count; ++i)
@@ -2014,7 +2014,7 @@ static void draw_details(const Game *g, float t)
         icon_draw(ICON_INFO_CIRCLE, x + 40, ty + 2, 24, argb_alpha(TH_GOLD, t));
         text_draw_fit(x + 76, ty, 19, FONT_REGULAR, argb_alpha(TH_TEXT_SOFT, t), ALIGN_LEFT, w - 116, tips[i]);
     }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     const char *pick = tr("Choose a picture");
 #else
     const char *pick = tr("Choose a cover");
@@ -2025,7 +2025,7 @@ static void draw_details(const Game *g, float t)
     /* beside it, on its right: Triangle opens or closes the case */
     if (!shelf_cases())
         return;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     if (poster_detail_kind(g) < 0)
         return; /* (no cabinet or logo to show) */
 #elif defined(STATION_STEREO)
@@ -2037,7 +2037,7 @@ static void draw_details(const Game *g, float t)
         draw_pad_glyph(GLYPH_TRIANGLE, next + 14, y + h - 46, 28);
     text_draw_fit(next + 38, y + h - 58, 22, FONT_REGULAR, argb_alpha(TH_TEXT, t), ALIGN_LEFT,
                   x + w - 24 - (next + 38), tr(
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
                        !S.case_open ? "Show title screen"
                        : poster_detail_kind(g) == ART_DISC ? "Show cabinet" : "Show logo"
 #else
@@ -2202,7 +2202,7 @@ static void draw_info(const Game *g, float alpha)
     /* MegaStation: a cartridge says so */
     if (library_media(g) == LIBRARY_MD_CART || library_media(g) == LIBRARY_MD_32X)
         str_copy(discs, sizeof(discs), tr(library_media(g) == LIBRARY_MD_32X ? "32X cartridge" : "Cartridge"));
-#elif defined(STATION_SUPERMODEL)
+#elif defined(STATION_ARCADE_SHELF)
     {
         /* an arcade game: how many versions (its sets), not discs */
         int sets = 0;
@@ -2227,7 +2227,7 @@ static void draw_info(const Game *g, float alpha)
     shelf_folder_tag(g, source, sizeof(source));
     const char *tags[6] = {shelf_region_name(g), g->serial[0] ? g->serial : STATION_NO_SERIAL_TAG,
                            discs, played_tag, when, source};
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     /* an arcade game: its board, not a region (its sets are its regions: the version menu), and no serial; its
      * cabinet's controls in place of where it's loaded from (Details says that) */
     tags[0] = g->board;
@@ -2255,7 +2255,7 @@ static void draw_info(const Game *g, float alpha)
 
     /* Settings > Library > Game logos: the game's logo from another frontend's art (Skraper's wheel), in the room
      * right of the name and the tags, set in from the screen's edge; none when there's too little room */
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     PlatTexture *logo = NULL; /* (the title screens below have it) */
 #else
     PlatTexture *logo = app.global.art_logos && app.global.local_art ? art_get(g, ART_LOGO) : NULL;
@@ -3626,7 +3626,7 @@ void shelf_screen(uint32_t pressed)
         }
         /* Details: Triangle opens or closes the case; O closes Details */
         if (details_was_open && S.details && game >= 0 && (pressed & BIT(BTN_TRIANGLE)) && !S.dialog && shelf_cases()
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             && poster_detail_kind(&app.library.games[game]) >= 0
 #elif defined(STATION_STEREO)
             && (library_media(&app.library.games[game]) != LIBRARY_STEREO_ARCADE ||
@@ -3746,7 +3746,7 @@ void shelf_screen(uint32_t pressed)
             moving = false;
         if (S.dialog || P.open || (S.launch_t > 0.0f && !case_launch) || !shelf_cases() || moving)
             push = lift = 0.0f;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         push = lift = 0.0f; /* Supermodel's shelf: the right stick doesn't turn the pictures */
 #endif
         if (case_launch)
@@ -3787,7 +3787,7 @@ void shelf_screen(uint32_t pressed)
         const float before = S.launch_t;
         S.launch_t = fminf(S.launch_t + app.dt, launch_total());
         if (shelf_cases() && launch_animated(game) && before < CASE_SPIN_START && S.launch_t >= CASE_SPIN_START
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             && false /* a poster: no disc spins up */
 #elif defined(STATION_PCE)
             && (game < 0 || library_media(&app.library.games[game]) == 1) /* a HuCard doesn't spin up */
@@ -3952,7 +3952,7 @@ void shelf_screen(uint32_t pressed)
                 }
                 if (cases_ && selected)
                     details_grow_next = details_grow(&app.library.games[index], shelf_cover(index), det);
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
                 poster_grow_next = 1.0f + POSTER_SELECTED_GROW * fmaxf(0.0f, 1.0f - me.ad);
 #endif
                 if (cases_)
@@ -4250,7 +4250,7 @@ void shelf_screen(uint32_t pressed)
         draw_rrect(x + 32, y + 56, w - 64, 12, 6, TH_DIVIDER);
         draw_rrect(x + 32, y + 56, fmaxf(12.0f, (w - 64) * fminf(S.quit_hold / QUIT_HOLD, 1.0f)), 12, 6, TH_DANGER);
     }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     /* once, as the app opens: the name in the theme's colours over its background, fading out onto the shelf */
     {
         static float splash = SPLASH_TIME;

@@ -555,13 +555,13 @@ static struct
 } dir_cache[512]; /* until the library is scanned again (covers_local_forget) */
 
 static void hashed_forget(void);
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 static void flyers_forget(void);
 #endif
 
 void covers_local_forget(void)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     flyers_forget();
 #endif
     if (dir_lock)
@@ -631,7 +631,7 @@ static bool is_checksum_tail(const char *stem, size_t n)
     return true;
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* "-20261207-183512": the date and time after the game's set in the name of a screenshot Supermodel's shelf saves
  * (screenshots/<set>-<date>-<time>.png) */
 static bool is_dated_tail(const char *stem, size_t n)
@@ -702,7 +702,7 @@ static bool hashed_image(const char *dir, const char *name, char *out, size_t si
                 *dot = '\0';
             const size_t n = strlen(stem);
             size_t tail = 33;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             if (is_dated_tail(stem, n))
                 tail = 16;
             else
@@ -736,7 +736,7 @@ static bool hashed_image(const char *dir, const char *name, char *out, size_t si
     for (int i = 0; i < hashed[at].count && match_count < 4; ++i)
         if (!strcmp(hashed[at].stems[i], name))
             str_copy(matches[match_count++], sizeof(matches[0]), hashed[at].files[i]);
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     /* several screenshots of a game: the newest (the date in their names) first */
     for (int i = 1; i < match_count; ++i)
         for (int j = i; j > 0 && strcmp(matches[j], matches[j - 1]) > 0; --j)
@@ -772,7 +772,7 @@ static bool named_image(const char *dir, const char *name, char *out, size_t siz
     return hashed_image(dir, name, out, size, kind, front_size);
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #include "embed.h"
 /* Supermodel's shelf: flyers saved from The Arcade Flyer Archive, named "<title>-<flyer id>-<page>.jpg" as it names
  * them ("out-run-2-05741-01.jpg"), matched by the game's title made the same way. Each folder is listed once. */
@@ -1063,7 +1063,7 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
         return false;
     if (!dir_lock)
         dir_lock = SDL_CreateMutex(); /* (first from the covers' start, before any worker) */
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     if (!flyer_lock)
         flyer_lock = SDL_CreateMutex();
 #endif
@@ -1108,7 +1108,7 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
         *up = '\0';
     for (int l = 0; l < levels; ++l)
     {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         /* Supermodel's shelf: each game's title screen (Skraper's screenshottitle), or with none its screenshot, the
          * shelf's pictures all the same shape; with neither, the shelf makes one from its name (draw_poster). Flyers,
          * logos and other art are picked by hand (Details, then Square). */
@@ -1139,7 +1139,7 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
                 if (names[n][0] && named_image(dir, names[n], out, size, kind, front_size))
                     return true;
         }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         /* Supermodel's shelf: flyers the player saved themselves, ahead of Skraper's choice ("<set>.jpg", or
          * "<set> <checksum>.jpg" as Skraper names them) */
         if (kind == LOCAL_ART_COVER)
@@ -1176,7 +1176,7 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
                         return true;
             }
         }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         if (kind == LOCAL_ART_COVER)
         {
             /* Supermodel's shelf: what Skraper keeps beside an arcade game's set, said once a folder, then its mix (a
@@ -1256,7 +1256,7 @@ int covers_local_all(const char *folder, const char *file_name, const char *disc
     int count = 0;
     if (!folder || !folder[0])
         return 0;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     {
         /* the flyer matched by title, in the game's folder or the one above */
         char up_dir[SwanStationPS5_PATH_MAX];
@@ -1538,7 +1538,7 @@ static uint8_t *produce(const Slot *job, int *w, int *h, bool *placeholder, int 
                 *source = COVER_FROM_SCRAPED;
                 return px;
             }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             /* or named as the shelf keeps the pictures picked on it (covers/custom/Dead_or_Alive.png), copied to the
              * games' media folders (screenshottitle...) to share them */
             if (covers_local_art(job->folder, job->key, job->legacy, LOCAL_ART_COVER, local, sizeof(local)) &&
@@ -1790,7 +1790,7 @@ void covers_start(const Library *lib, const Paths *p, const Settings *settings)
     ++generation;
     paths = *p;
     style = settings->cover_style;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     download_enabled = false; /* the PlayStation's cover sites have no arcade flyers: the share's own art only */
 #else
     download_enabled = settings->cover_download && net_available();
@@ -2223,7 +2223,7 @@ bool covers_fetch_all(bool again)
      * are only tried when they're on and the network is there (produce) */
     if (!slots || !SDL_AtomicCAS(&fetch_all_running, 0, 1))
         return false;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     /* Supermodel's shelf: no downloads, every game's flyer and scraped art looked for again, on the console and the
      * shares (their folders listed again too) */
     covers_local_forget();

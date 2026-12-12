@@ -53,7 +53,7 @@ const char *shelf_game_title(const Game *g);
 const Game *shelf_current_game(void);
 /* "Folder: '/data'", the storage a game is loaded from; "" when unknown. */
 void shelf_folder_tag(const Game *g, char *out, size_t size);
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 void shelf_controls_tag(const Game *g, char *out, size_t size); /* "Joystick, 3 buttons", "Light gun"... */
 #endif
 const char *shelf_sort_name(int sort);

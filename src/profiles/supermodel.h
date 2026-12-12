@@ -10,6 +10,7 @@
 #define STATION_STUB 1                               /* StubStation's code paths (its settings and switches) */
 #define STATION_EMBEDDED 1                           /* inside another app: src/embed.h */
 #define STATION_SUPERMODEL 1
+#define STATION_ARCADE_SHELF 1 /* the arcade shelf: title screens as posters, the arcade themes (coverflow.c, covers.c) */
 #define SwanStationPS5_NAME "SupermodelShelf"        /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "Supermodel"            /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA99033"          /* Supermodel VK's (ps5/vulkan/packages.txt) */

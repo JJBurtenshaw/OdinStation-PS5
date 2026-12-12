@@ -1637,6 +1637,30 @@ static void host_titles(Library *lib)
 #endif
 
 #if defined(STATION_ODIN)
+#include "embed.h"
+/* What the arcade shelf (Supermodel-PS5's, STATION_ARCADE_SHELF) asks of a game: embed.h's question, answered from
+ * odin_titles.h here, where Supermodel's host answers it from its game list */
+bool embed_game_info(const char *path, EmbedGame *out)
+{
+    memset(out, 0, sizeof(*out));
+    const OdinTitle *t = path ? odin_title_of(path) : NULL;
+    if (!t)
+        return false;
+    const OdinGameInfo *info = odin_game_info(t->group);
+    str_copy(out->title, sizeof(out->title), t->title);
+    str_copy(out->set, sizeof(out->set), t->group);
+    str_copy(out->version, sizeof(out->version), t->version);
+    out->rank = t->rank;
+    if (info)
+    {
+        str_copy(out->maker, sizeof(out->maker), info->maker);
+        str_copy(out->board, sizeof(out->board), info->board);
+        str_copy(out->controls, sizeof(out->controls), info->controls);
+        out->year = info->year;
+    }
+    return true;
+}
+
 /* A game's MAME sets are one game on the shelf: its best one (the USA's where there is one, else MAME's parent; the
  * console's before a share's), the others hidden and offered as it starts */
 static void odin_groups(Library *lib)
@@ -1647,6 +1671,11 @@ static void odin_groups(Library *lib)
         const OdinTitle *t = odin_title_of(g->path);
         str_copy(g->set, sizeof(g->set), t ? t->group : g->path);
         str_copy(g->version, sizeof(g->version), t ? t->version : "");
+        const OdinGameInfo *info = t ? odin_game_info(t->group) : NULL;
+        str_copy(g->maker, sizeof(g->maker), info ? info->maker : "");
+        str_copy(g->board, sizeof(g->board), info ? info->board : "");
+        g->about[0] = '\0';
+        g->year = info ? info->year : 0;
         g->set_rank = (t ? t->rank : 0) * 2 + (strncmp(g->path, "/nfs/", 5) == 0);
         g->set_hidden = false;
     }

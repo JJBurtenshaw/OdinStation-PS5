@@ -32,6 +32,10 @@ typedef struct
      * others hidden and offered as it starts (coverflow.c) */
     char set[96];      /* the game's parent set: the sets of one game share it */
     char version[96];  /* this set's version ("USA (Atari license)"; "" for none) */
+    char maker[48];    /* who made it, its board and its year: the shelf's arcade posters and Details */
+    char board[32];
+    char about[240];
+    int year;
     int set_rank;
     bool set_hidden;   /* one of the game's other sets: not on the shelf */
 #endif

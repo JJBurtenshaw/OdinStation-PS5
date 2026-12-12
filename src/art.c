@@ -23,7 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #include <dirent.h>
 #include <time.h>
 #include "../third_party/miniz/miniz.h"
@@ -158,7 +158,7 @@ static char fetch_url[700], fetch_dest[SwanStationPS5_PATH_MAX];
 /* another frontend's picture beside the game, looked for first (covers_local_art): the game's folder and names, copied
  * for the thread; local_kind -1 for none (a bezel) */
 static char local_folder[SwanStationPS5_PATH_MAX], local_file[160], local_disc[160];
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 static char local_title[160]; /* Supermodel's shelf: the title as it names the pictures picked on it (Dead_or_Alive) */
 #endif
 static int local_kind = -1;
@@ -184,7 +184,7 @@ static bool fetch_local(char *temp)
         return false;
     if (!covers_local_art(local_folder, local_file, local_disc, local_kind, from, sizeof(from)))
     {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         if (!local_title[0] || !covers_local_art(local_folder, local_title, NULL, local_kind, from, sizeof(from)))
             return false;
 #else
@@ -360,7 +360,7 @@ static bool fetch_start(int s, bool verify)
     str_copy(local_folder, sizeof(local_folder), slot->game->folder);
     covers_file_name(slot->game, local_file, sizeof(local_file));
     str_copy(local_disc, sizeof(local_disc), slot->game->disc_name);
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     library_title_id(slot->game, local_title, sizeof(local_title));
 #endif
     fetch_url[0] = '\0';
@@ -472,7 +472,7 @@ PlatTexture *art_get(const Game *g, int kind)
             snprintf(src, sizeof(src), "%s.src", path);
             slot->verify = app.global.local_art && path_exists(src); /* (on the console: no trip to a share) */
         }
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         else if (kind < ART_DISC && kind == ART_BEZEL &&
 #else
         else if (kind < ART_DISC && (kind == ART_BEZEL || app.global.cover_download) &&
@@ -565,7 +565,7 @@ bool art_pending(const Game *g, int kind)
     return false;
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* Export pictures: every game's pictures kept on the console, in one zip laid out as the shelf looks for them beside
  * the games (media/screenshottitle, media/screenshot, media/support), named as it matches them, to unzip in the ROMs
  * folder of a share (or of another console). Those picked on the shelf (covers/custom/<Title_Name>) go in under the

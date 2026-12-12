@@ -24,6 +24,9 @@
 #include "../embed.h"
 int app_embedded_menu_end(int result); /* main.c: the in-game menu over the host's game ends with this */
 #endif
+#if defined(STATION_ODIN)
+bool app_game_screenshot(int where, char *msg, size_t size); /* main.c: the game's picture kept (shot_page) */
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -152,6 +155,10 @@ static bool item_shown_now(int i)
     if (i == MI_SAVE || i == MI_LOAD)
         return embedded_host_active() ? embedded_host_can_save() : true;
 #else
+#if defined(STATION_ODIN)
+    if (i == MI_SHOT)
+        return true; /* the game's picture for the shelf, Details or a file, as Supermodel-PS5's */
+#endif
     if (i == MI_COIN || i == MI_TEST || i == MI_BUTTONS || i == MI_SHOT || i == MI_SCREENS)
         return false;
 #endif
@@ -366,6 +373,11 @@ static void buttons_page(uint32_t pressed)
     app_draw_toast();
 }
 
+#endif
+#if defined(STATION_ODIN)
+#define embedded_screenshot app_game_screenshot
+#endif
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 /* Screenshot: the game's picture as the menu came up, kept for the shelf, for Details, or as a file */
 static void shot_page(uint32_t pressed)
 {
@@ -455,6 +467,13 @@ static void menu_reset_confirmed(void)
 
 void menu_screen(uint32_t pressed)
 {
+#if defined(STATION_ODIN)
+    if (M.shot)
+    {
+        shot_page(pressed);
+        return;
+    }
+#endif
 #if defined(STATION_EMBEDDED)
     if (M.shot)
     {
@@ -670,6 +689,14 @@ void menu_screen(uint32_t pressed)
             app.screen = SCREEN_GAME;
             return;
 #endif
+#if defined(STATION_ODIN)
+        case MI_SHOT:
+            sfx_play(SFX_SELECT);
+            M.shot = true;
+            M.shot_cursor = 0;
+            M.shot_y = 0;
+            return;
+#endif
         case MI_RESET:
 #if defined(STATION_EMBEDDED)
             state_save_flush();
@@ -728,7 +755,7 @@ void menu_screen(uint32_t pressed)
         text_draw_fit(cx, cy + 20, 32, FONT_BOLD, TH_TEXT, ALIGN_LEFT, px + pw - cx - 40, shelf_game_title(g));
         /* the serial and the storage, as pills like the shelf's (the second wraps if it does not fit) */
         char folder[64];
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         shelf_controls_tag(g, folder, sizeof(folder)); /* its controls, as the shelf shows them */
 #else
         shelf_folder_tag(g, folder, sizeof(folder));

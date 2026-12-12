@@ -30,7 +30,11 @@ void config_defaults(Settings *s)
     s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
+#if defined(STATION_ODIN)
+    s->lightgun = 0; /* Automatic: Brave Firefighters aims with the motion sensor */
+#else
     s->lightgun = 1; /* Off */
+#endif
 #if defined(STATION_JEWEL_ONLY)
     s->case_size = 1; /* every game in a CD jewel case */
 #endif
@@ -211,7 +215,7 @@ static bool config_apply(Settings *s, const char *path)
         else if (strcmp(key, "upscale_filter") == 0)
             s->upscale_filter = atoi(value) % UPSCALE_FILTER_COUNT;
         else if (strcmp(key, "cover_style") == 0)
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             s->cover_style = atoi(value) & 3; /* Supermodel's shelf: the art shown (flyer, logo, cabinet, title) */
 #else
             s->cover_style = atoi(value) % COVER_STYLE_COUNT;
@@ -262,7 +266,7 @@ static bool config_apply(Settings *s, const char *path)
         else if (strcmp(key, "theme") == 0)
         {
             int theme = atoi(value); /* a number that is not a theme (an older or newer file) leaves the default */
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
             if (theme >= 0 && theme < THEME_MAX) /* (a custom theme's: kept, its file read once the shares are up) */
 #else
             if (theme >= 0 && theme < THEME_COUNT)

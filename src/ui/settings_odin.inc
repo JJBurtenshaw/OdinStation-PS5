@@ -18,6 +18,14 @@ static const Row ODIN_PADS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(stick_dpad), STATION_STICK, 2, 0, STATION_STICK_ORDER},
 };
 
+static const char *const ODIN_GYRO[] = {"Automatic", "Off", "On"};
+
+static const Row ODIN_AIM[] = {
+    {NULL, "Gyro aiming", "Brave Firefighters' nozzle aimed by tilting the controller (its motion sensor) instead of the left stick; {R3} centres it where you point. Automatic: on in the games with a gun's sight.",
+     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), ODIN_GYRO, 3, 0, NULL},
+    STATION_CROSSHAIR_ROWS,
+};
+
 static const Row ODIN_PLAYERS[] = {
     {NULL, "Multitap", "Up to 4 players, each with a PS5 controller: the test core shows every player's buttons.",
      K_TOGGLE, APPLY_NEXT_GAME, SP_NONE, false, BOOL_FIELD(multitap), OFF_ON, 2, 0, NULL},
@@ -34,8 +42,15 @@ static const Row ODIN_LAUNCH[] = {
 static const char *const ODIN_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
 static const Row ODIN_HELP[] = {
-    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, {L3} for the test menu and {R3} for service. How long it stays, or Off.",
+    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, {Up} held for the test menu (there {Down} moves to the next item) and {R3} for service. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), ODIN_HELP_TIMES, 5, 0, NULL},
+};
+
+static const Row ODIN_COVERS_ALL[] = {
+    {NULL, "Look for missing covers", "Goes through the whole library now, in the background, looking again for each game's title screen on the console and your NFS shares (Skraper's screenshottitle beside the sets, or its screenshot when there's none). Another picture (a flyer, a logo) can be picked by hand: on the shelf, Details, then {Square}.", K_ACTION,
+     APPLY_NOW, SP_COVERS_ALL, true, NO_FIELD, NULL, 0, 0, NULL},
+    {NULL, "Export pictures", "Puts every game's pictures kept on the console in one zip in " SwanStationPS5_DATA_ROOT ": the title screens and the shelf's pictures you picked (media/screenshottitle), gameplay pictures (media/screenshot), cabinets (media/support), named as the shelf finds them. Unzip it into the folder that holds your sets, on your NFS share or another console, and the shelf there shows them.", K_ACTION,
+     APPLY_NOW, SP_EXPORT_ART, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
 static const Row ODIN_SAVES[] = {
@@ -96,14 +111,21 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
-    DROP(CONTROLS, "Light gun"),
+    SWAP(CONTROLS, "Light gun", ODIN_AIM),
     DROP(CONTROLS, "Stick response"),
     SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
     SWAP(LIBRARY, "Memory cards", ODIN_SAVES),
-    SWAP(LIBRARY, "Disc animation", ODIN_LAUNCH), /* discs and cartridges, each on its own */
-#if defined(STATION_JEWEL_ONLY) || defined(STATION_DVD_ONLY)
-    DROP(LIBRARY, "Case size"), /* every game in one kind of case: no tall ones */
-#endif
+    /* the arcade shelf (Supermodel-PS5's): title screens as posters, no discs or cases */
+    DROP(LIBRARY, "Disc animation"),
+    DROP(LIBRARY, "Disc in tray"),
+    DROP(LIBRARY, "Jewel cases"),
+    DROP(LIBRARY, "Case size"),
+    DROP(LIBRARY, "Box backs"),
+    DROP(LIBRARY, "Game logos"), /* (the title screens have the logo) */
+    DROP(LIBRARY, "Spines"),
+    DROP(LIBRARY, "Cover lighting"),
+    DROP(LIBRARY, "Download missing covers"),
+    SWAP(LIBRARY, "Look for every missing cover", ODIN_COVERS_ALL),
     DROP(SYSTEM, "Start BIOS"),
     DROP(SYSTEM, "Region"), /* a new system's emulation rows go in its place: SWAP(SYSTEM, "Region", ...) */
     DROP(SYSTEM, "Fast CD loading"),

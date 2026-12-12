@@ -437,6 +437,15 @@ std::optional<unsigned> role_button(Role role)
 	}
 }
 
+/* The device the frontend put in each port: a light gun in port 1 aims Brave Firefighters' nozzle (the DualSense's
+ * motion sensor, src/controls.c) */
+static unsigned port_device[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
+
+static bool gun_in(unsigned port)
+{
+	return port < 2 && (port_device[port] & RETRO_DEVICE_MASK) == RETRO_DEVICE_LIGHTGUN;
+}
+
 bool pressed(unsigned port, unsigned id)
 {
 	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
@@ -445,6 +454,8 @@ bool pressed(unsigned port, unsigned id)
 bool control_pressed(const GameControl &control)
 {
 	const unsigned port = control.player & 1;
+	if (control.role == Role::GUN_OFFSCREEN && gun_in(port))
+		return input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
 	for (const std::string &name : control.pad)
 		if (const std::optional<unsigned> id = pad_button(name); id && pressed(port, *id))
 			return true;
@@ -471,6 +482,15 @@ uint16_t channel(const GameControl &control)
 		return static_cast<uint16_t>(over ? 0xFFFF - word : word);
 	};
 
+	const auto gun = [&](unsigned id) {
+		const int value = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, id);
+		return static_cast<uint16_t>(std::clamp(over ? 0x8000 - value : 0x8000 + value, 0, 0xFFFF));
+	};
+
+	if (control.role == Role::GUN_X && gun_in(port))
+		return gun(RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+	if (control.role == Role::GUN_Y && gun_in(port))
+		return gun(RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
 	switch (control.role) {
 	case Role::STEER: case Role::STICK_X: case Role::GUN_X:
 		return stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
@@ -486,6 +506,44 @@ uint16_t channel(const GameControl &control)
 		return control.low == GameControl::Low::PRESSED ? 0xFFFF : 0x8000;
 	}
 }
+
+/* The board's TEST button, as Supermodel-PS5's: D-pad up held a second presses it (once a hold, for a few frames).
+ * That turns on the test menu's controls too: D-pad down is SERVICE (the next item) until 20 s go by without D-pad up
+ * or down. Called once a frame; `service` true when D-pad down presses SERVICE. */
+struct TestButton {
+	unsigned up_frames = 0, test_frames = 0, idle_frames = 0;
+	bool fired = false, controls = false;
+	bool frame(bool &service)
+	{
+		const bool up = pressed(0, RETRO_DEVICE_ID_JOYPAD_UP), down = pressed(0, RETRO_DEVICE_ID_JOYPAD_DOWN);
+		if (up) {
+			if (++up_frames >= 60 && !fired) {
+				fired = true;
+				test_frames = 8;
+				if (!controls)
+					say(RETRO_LOG_INFO, "test menu controls on (D-pad down: SERVICE)");
+				controls = true;
+			}
+		} else {
+			up_frames = 0;
+			fired = false;
+		}
+		service = false;
+		if (controls) {
+			idle_frames = up || down ? 0 : idle_frames + 1;
+			service = down;
+			if (idle_frames > 20 * 60) {
+				controls = false;
+				say(RETRO_LOG_INFO, "test menu controls off");
+			}
+		}
+		if (!test_frames)
+			return false;
+		test_frames--;
+		return true;
+	}
+};
+static TestButton test_button;
 
 uint8_t adc(const std::array<uint8_t, 2> &span, uint16_t value)
 {
@@ -789,7 +847,7 @@ void PmxBoard::run_frame()
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
  * the rest as the game list wires each control; the analog channels 0x8000 at the centre (hikaru_host.hpp). Select
- * drops a coin, L3 is TEST, R3 the player's SERVICE */
+ * drops a coin, D-pad up held is TEST (TestButton), R3 the player's SERVICE */
 void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 {
 	in = {};
@@ -798,10 +856,13 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 	const bool coin = pressed(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT);
 	in.jvs_coin[0] = coin && !coin_was;
 	coin_was = coin;
-	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_L3))
+	bool service = false;
+	if (test_button.frame(service))
 		in.jvs_system |= 0x80;
+	if (service)
+		in.jvs_player[0] |= 0x4000;
 	for (unsigned player = 0; player < 2; player++)
-		if (pressed(player, RETRO_DEVICE_ID_JOYPAD_R3))
+		if (pressed(player, RETRO_DEVICE_ID_JOYPAD_R3) && !gun_in(player)) /* (with the gun, R3 centres its aim) */
 			in.jvs_player[player] |= 0x4000;
 	for (const GameControl &control : controls) {
 		if (control.type == GameControl::Type::ANALOG) {
@@ -815,7 +876,7 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 }
 
 /* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
- * Select drops a coin, L3 is TEST, R3 the player's SERVICE. */
+ * Select drops a coin, D-pad up held is TEST (TestButton), R3 the player's SERVICE. */
 void read_controls(Running &r)
 {
 	std::array<uint16_t, 4> switches{};
@@ -831,9 +892,10 @@ void read_controls(Running &r)
 		close(r.board->coin);
 		r.coin--;
 	}
-	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_L3))
+	bool service = false;
+	if (test_button.frame(service))
 		close(r.board->test);
-	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
+	if (service || pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
 		close(r.board->service);
 	for (const GameControl &control : r.game.controls) {
 		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
@@ -968,7 +1030,11 @@ RETRO_API void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb;
 RETRO_API void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 RETRO_API void retro_init(void) {}
 RETRO_API void retro_deinit(void) { running.reset(); }
-RETRO_API void retro_set_controller_port_device(unsigned, unsigned) {}
+RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+	if (port < 2)
+		port_device[port] = device;
+}
 
 RETRO_API void retro_get_system_info(struct retro_system_info *info)
 {
@@ -1091,6 +1157,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	apply_env_file(saves);
 	saves_folder = saves;
+	test_button = {};
 	assets_folder = env_folder(RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY);
 	odin::GameList list;
 	if (!list.load(list_path)) {

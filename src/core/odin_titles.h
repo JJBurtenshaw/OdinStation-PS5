@@ -76,6 +76,38 @@ static inline const OdinTitle *odin_title_of(const char *path)
     return NULL;
 }
 
+/* What a game's cabinet was: its board, maker, year and controls (English, as the shelf's tags say them) */
+typedef struct
+{
+    const char *group, *board, *maker;
+    int year;
+    const char *controls;
+} OdinGameInfo;
+
+static inline const OdinGameInfo *odin_game_info(const char *group)
+{
+    static const OdinGameInfo INFO[] = {
+        {"radikalb", "Gaelco 3D", "Gaelco", 1998, "Motorbike handlebars"},
+        {"footbpow", "Gaelco 3D", "Gaelco", 1999, "Trackballs"},
+        {"speedup", "Gaelco 3D", "Gaelco", 1996, "Wheel and pedals"},
+        {"surfplnt", "Gaelco 3D", "Gaelco", 1997, "Surfboard"},
+        {"rollext", "Gaelco TMS320C82", "Gaelco", 1999, "Skates platform"},
+        {"atvtrack", "Gaelco PowerVR", "Gaelco", 2002, "Quad bike handlebars"},
+        {"gfootbal", "Gaelco PowerVR", "Gaelco", 2002, "A ball to kick"},
+        {"smashdrv", "Gaelco PowerVR", "Gaelco", 2000, "Wheel and pedals"},
+        {"airtrix", "Hikaru", "Sega", 2000, "Skateboard"},
+        {"braveff", "Hikaru", "Sega", 1999, "Fire hose"},
+        {"pharrier", "Hikaru", "Sega", 2000, "Flight stick"},
+        {"swracer", "Hikaru", "Sega", 2000, "Pod controls"},
+        {"sgnascar", "Hikaru", "Sega", 2000, "Wheel and pedals"},
+        {"von4", "Hikaru", "Sega", 2001, "Twin sticks"},
+    };
+    for (size_t i = 0; group && i < sizeof(INFO) / sizeof(INFO[0]); ++i)
+        if (!strcmp(INFO[i].group, group))
+            return &INFO[i];
+    return NULL;
+}
+
 static inline bool odin_title_known(const char *path)
 {
     return odin_title_of(path) != NULL;

@@ -2767,7 +2767,7 @@ static const Entry ENTRIES[] = {
     {{"TurboStation-PS5 by JJBurtenshaw. The emulator is Geargrafx, by Ignacio Sanchez (drhelius); the interface is SwanStationPS5's, by AngelXex.", "TurboStation-PS5 par JJBurtenshaw. L'émulateur est Geargrafx, d'Ignacio Sanchez (drhelius) ; l'interface est celle de SwanStationPS5, d'AngelXex.", "TurboStation-PS5 por JJBurtenshaw. O emulador é o Geargrafx, de Ignacio Sanchez (drhelius); a interface é a do SwanStationPS5, de AngelXex.", "TurboStation-PS5 por JJBurtenshaw. El emulador es Geargrafx, de Ignacio Sanchez (drhelius); la interfaz es la de SwanStationPS5, de AngelXex.", "JJBurtenshaw による TurboStation-PS5。エミュレーターは Ignacio Sanchez（drhelius）の Geargrafx、画面は AngelXex の SwanStationPS5 のものです。"}},
     {{"TurboStation-PS5", "TurboStation-PS5", "TurboStation-PS5", "TurboStation-PS5", "TurboStation-PS5"}},
 #endif
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 #include "i18n_supermodel.inc"
 #endif
 #include "i18n_swanstation.inc"

@@ -197,8 +197,12 @@ static const Theme THEMES[THEME_COUNT] = {
         .font_regular = "fonts/SatellaSans-500.ttf", .font_bold = "fonts/SatellaSans-700.ttf"},
     STATION_SHARED_THEMES
 };
-#elif defined(STATION_SUPERMODEL)
+#elif defined(STATION_ARCADE_SHELF)
+#if defined(STATION_SUPERMODEL)
 const char *const THEME_NAMES[THEME_COUNT] = {"Model 3", "Real3D", "Neon Arcade", "Sunset", "Midnight", "Silver"};
+#else
+const char *const THEME_NAMES[THEME_COUNT] = {"Arcade", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver"};
+#endif
 const char *const THEME_ABOUT[THEME_COUNT] = {
     "Near-black with Sega's blue: the title screens on a wall above a dark floor.",
     "Graphite and silver, cool and clean: the title screens on a lit stage.",
@@ -452,7 +456,7 @@ static const Theme THEMES[THEME_COUNT] = {
 };
 #endif
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* ---------------------------------------------------------------- custom themes */
 
 #include "../nfs/nfs.h"
@@ -764,7 +768,7 @@ const char *theme_about_line(int id)
 
 void theme_apply(int id)
 {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     if (!THEME_LABELS[0])
         for (int i = 0; i < THEME_COUNT; ++i)
             THEME_LABELS[i] = THEME_NAMES[i];
