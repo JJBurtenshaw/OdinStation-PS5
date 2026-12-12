@@ -639,6 +639,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	const std::string name = set_of(info->path);
 
 	apply_env_file(saves);
+	/* The sound boards' ARM7s interpreted, unless odin-env.txt says otherwise: translated, Air Trix stopped on an
+	 * illegal instruction in the first ARM7's generated code at the same frame each time (about 3,600 frames into
+	 * its attract mode, 0x1A9 bytes into its buffer). An ARM7 at the AICA's clock costs little interpreted. */
+	setenv("ODIN_ARM7_TRANSLATE", "0", 0);
 	odin::GameList list;
 	if (!list.load(list_path)) {
 		say(RETRO_LOG_ERROR, "can't read the game list %s", list_path.c_str());
