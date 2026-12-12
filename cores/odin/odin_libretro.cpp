@@ -37,6 +37,7 @@
 #include "odin/host/app/user_files.hpp"
 #include "odin/machine/boards/gaelco3d/gaelco3d.hpp"
 #include "odin/machine/boards/hikaru/hikaru.hpp"
+#include "odin/machine/boards/hikaru/hikaru_gpu.hpp"
 #include "odin/machine/boards/hikaru/hikaru_draw.hpp"
 #include "odin/machine/boards/rollext/rollext.hpp"
 
@@ -137,7 +138,16 @@ struct RollextBoard final : Board {
 struct HikaruBoard final : Board {
 	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
 	void reset() override { board->reset(); }
-	void run_frame() override { board->run_frame(); }
+	/* As Odin's renderer does around each frame (Renderer::begin_frame, take_frame): the GPU's display list starts
+	 * over. Without it the list only grows, by every frame's vertices, until memory runs out (Air Trix: a crash in
+	 * operator new about a minute in). */
+	void run_frame() override
+	{
+		odin::Antarctic &gpu = board->gpu().antarctic();
+		gpu.begin_list();
+		board->run_frame();
+		gpu.end_open_mesh();
+	}
 	const std::vector<uint32_t> &picture() const override { return black; }
 	const std::vector<int16_t> &sound() const override { return board->sound(false); }
 	bool save_state(const std::string &path) override { return board->save_state(path); }
@@ -650,10 +660,6 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	const std::string name = set_of(info->path);
 
 	apply_env_file(saves);
-	/* The sound boards' ARM7s interpreted, unless odin-env.txt says otherwise: translated, Air Trix stopped on an
-	 * illegal instruction in the first ARM7's generated code at the same frame each time (about 3,600 frames into
-	 * its attract mode, 0x1A9 bytes into its buffer). An ARM7 at the AICA's clock costs little interpreted. */
-	setenv("ODIN_ARM7_TRANSLATE", "0", 0);
 	odin::GameList list;
 	if (!list.load(list_path)) {
 		say(RETRO_LOG_ERROR, "can't read the game list %s", list_path.c_str());

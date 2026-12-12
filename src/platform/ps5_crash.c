@@ -113,7 +113,9 @@ static void on_crash(int sig, siginfo_t *info, void *context)
     ucontext_t *uc = (ucontext_t *)context;
     if (uc)
     {
-        const mcontext_t *m = &uc->uc_mcontext;
+        /* The PS5 kernel's context puts the registers 48 bytes past where FreeBSD's headers have them (a larger
+         * signal mask): its rip, cs, rflags, rsp and ss were found there in a crash's raw words */
+        const mcontext_t *m = (const mcontext_t *)((const char *)&uc->uc_mcontext + 0x30);
         uintptr_t rip = (uintptr_t)m->mc_rip;
         uintptr_t rsp = (uintptr_t)m->mc_rsp;
         report_address("rip", rip);
@@ -129,16 +131,6 @@ static void on_crash(int sig, siginfo_t *info, void *context)
                  (unsigned long long)m->mc_r15, (unsigned long long)m->mc_rflags, (unsigned)m->mc_trapno,
                  (unsigned long long)m->mc_err, (unsigned long long)m->mc_addr);
         put(line);
-        /* the context's first words as they are: where the PS5 kernel's layout is not the headers' */
-        {
-            const unsigned long long *w = (const unsigned long long *)uc;
-            for (int row = 0; row < 48; row += 4)
-            {
-                snprintf(line, sizeof(line), "  ctx+%03x: %llx %llx %llx %llx\n", row * 8, w[row], w[row + 1],
-                         w[row + 2], w[row + 3]);
-                put(line);
-            }
-        }
         uintptr_t fault = info ? (uintptr_t)info->si_addr : 0;
         report_bytes("code", rip >= 32 ? rip - 32 : rip, 64);
         if (fault && fault != rip)

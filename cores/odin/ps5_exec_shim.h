@@ -8,10 +8,8 @@
  * take_near on to its last try, a request anywhere; that one is served from a pool.
  *
  * The pool: one region of the layer's, ODINSTATION_POOL_BYTES or the request if larger, cut into the buffers Odin asks
- * for, in turn. Hikaru takes three at once (two SH-4s of 32 MB and the ARM7's 8 MB). Taken from the layer one by one,
- * Air Trix crashed about a minute in, on an illegal instruction 0x1A9 bytes into a region at 0x4000000: generated code
- * overwritten, as when two regions overlap. One region leaves no two buffers to be placed apart. A buffer given back
- * is forgotten; the region goes back to the layer when every buffer cut from it has.
+ * for, in turn (Hikaru: two SH-4s of 32 MB and two ARM7s of 8 MB). A buffer given back is forgotten; the region goes
+ * back to the layer when every buffer cut from it has.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
