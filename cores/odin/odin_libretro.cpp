@@ -455,6 +455,10 @@ bool pressed(unsigned port, unsigned id)
 bool control_pressed(const GameControl &control)
 {
 	const unsigned port = control.player & 1;
+	/* a cabinet's volume buttons are on no pad button: Rolling Extreme's list puts them on the D-pad, which the left
+	 * stick presses too, and D-pad up held is TEST */
+	if (control.id.rfind("volume", 0) == 0)
+		return false;
 	if (control.role == Role::GUN_OFFSCREEN && gun_in(port))
 		return input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
 	for (const std::string &name : control.pad)
