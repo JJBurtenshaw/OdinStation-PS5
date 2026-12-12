@@ -44,32 +44,20 @@ static void report_address(const char *label, uintptr_t addr)
     put(line);
 }
 
-/* Whether `bytes` at `addr` can be read, without touching them: the kernel copies them to /dev/null, and an address
- * that cannot be read gives EFAULT instead of a second crash */
-static int null_fd = -1;
-static int probe_pipe[2] = {-1, -1}; /* where /dev/null can't be opened: written, then read back */
+/* Whether `bytes` at `addr` can be read, without touching them: the kernel copies them into a pipe, and an address
+ * that cannot be read gives EFAULT instead of a second crash. (Not /dev/null: its writes never read the bytes.) */
+static int probe_pipe[2] = {-1, -1};
 static int readable(uintptr_t addr, size_t bytes)
 {
-    if (addr < 0x10000)
+    if (addr < 0x10000 || probe_pipe[1] < 0)
         return 0;
     for (size_t done = 0; done < bytes;)
     {
         size_t part = bytes - done < 4096 ? bytes - done : 4096;
-        const void *from = (const void *)(addr + done);
-        if (null_fd >= 0)
-        {
-            if (write(null_fd, from, part) != (ssize_t)part)
-                return 0;
-        }
-        else if (probe_pipe[1] >= 0)
-        {
-            char sink[4096];
-            if (write(probe_pipe[1], from, part) != (ssize_t)part)
-                return 0;
-            (void)read(probe_pipe[0], sink, part);
-        }
-        else
+        char sink[4096];
+        if (write(probe_pipe[1], (const void *)(addr + done), part) != (ssize_t)part)
             return 0;
+        (void)read(probe_pipe[0], sink, part);
         done += part;
     }
     return 1;
@@ -141,6 +129,16 @@ static void on_crash(int sig, siginfo_t *info, void *context)
                  (unsigned long long)m->mc_r15, (unsigned long long)m->mc_rflags, (unsigned)m->mc_trapno,
                  (unsigned long long)m->mc_err, (unsigned long long)m->mc_addr);
         put(line);
+        /* the context's first words as they are: where the PS5 kernel's layout is not the headers' */
+        {
+            const unsigned long long *w = (const unsigned long long *)uc;
+            for (int row = 0; row < 48; row += 4)
+            {
+                snprintf(line, sizeof(line), "  ctx+%03x: %llx %llx %llx %llx\n", row * 8, w[row], w[row + 1],
+                         w[row + 2], w[row + 3]);
+                put(line);
+            }
+        }
         uintptr_t fault = info ? (uintptr_t)info->si_addr : 0;
         report_bytes("code", rip >= 32 ? rip - 32 : rip, 64);
         if (fault && fault != rip)
@@ -173,8 +171,7 @@ static void on_crash(int sig, siginfo_t *info, void *context)
 void ps5_crash_install(const char *log_path)
 {
     log_fd = open(log_path, O_WRONLY | O_APPEND | O_CREAT, 0666);
-    null_fd = open("/dev/null", O_WRONLY);
-    if (null_fd < 0 && pipe(probe_pipe) != 0)
+    if (pipe(probe_pipe) != 0)
         probe_pipe[0] = probe_pipe[1] = -1;
     {
         const char *slash = strrchr(log_path, '/');
