@@ -14,8 +14,11 @@
 
 typedef struct
 {
-    const char *set;   /* the zip's name, MAME's */
-    const char *title; /* Odin's game list's */
+    const char *set;     /* the zip's name, MAME's */
+    const char *title;   /* the game's name, the same for each of its sets: one game on the shelf */
+    const char *group;   /* the game's parent set: its sets share it */
+    const char *version; /* this set's, in the menu of versions as the game starts */
+    int rank;            /* the order in that menu, 0 first: the USA's where there is one, else MAME's parent */
 } OdinTitle;
 
 /* The set a path names: its file name without the extension, when the extension is .zip or .7z; NULL otherwise */
@@ -23,43 +26,43 @@ static inline const OdinTitle *odin_title_of(const char *path)
 {
     static const OdinTitle TITLES[] = {
         /* Gaelco 3D */
-        {"radikalb", "Radikal Bikers"},
-        {"radikalba", "Radikal Bikers (Atari license)"},
-        {"footbpow", "Football Power (version 4.6, prototype)"},
-        {"footbpow14", "Football Power (version 1.4)"},
-        {"footbpow12", "Football Power (version 1.2)"},
-        {"footbpow11", "Football Power (version 1.1)"},
-        {"speedup", "Speed Up (version 2.20)"},
-        {"speedup21", "Speed Up (version 2.10)"},
-        {"speedup20", "Speed Up (version 2.00, 18 February)"},
-        {"speedup20a", "Speed Up (version 2.00, 17 February)"},
-        {"speedup12", "Speed Up (version 1.20)"},
-        {"speedup10", "Speed Up (version 1.00)"},
-        {"surfplnt", "Surf Planet (version 4.1)"},
-        {"surfplnt40", "Surf Planet (version 4.0)"},
-        {"surfplnt31", "Surf Planet (version 3.1)"},
-        {"surfplnt30", "Surf Planet (version 3.0)"},
-        {"surfplnt20", "Surf Planet (version 2.0)"},
-        {"surfplnt12", "Surf Planet (version 1.2)"},
-        {"surfplnt10", "Surf Planet (version 1.0)"},
+        {"radikalba", "Radikal Bikers", "radikalb", "USA (Atari license)", 0},
+        {"radikalb", "Radikal Bikers", "radikalb", "World", 1},
+        {"footbpow", "Football Power", "footbpow", "Version 4.6 (prototype)", 0},
+        {"footbpow14", "Football Power", "footbpow", "Version 1.4", 1},
+        {"footbpow12", "Football Power", "footbpow", "Version 1.2", 2},
+        {"footbpow11", "Football Power", "footbpow", "Version 1.1", 3},
+        {"speedup", "Speed Up", "speedup", "Version 2.20", 0},
+        {"speedup21", "Speed Up", "speedup", "Version 2.10", 1},
+        {"speedup20", "Speed Up", "speedup", "Version 2.00, 18 February", 2},
+        {"speedup20a", "Speed Up", "speedup", "Version 2.00, 17 February", 3},
+        {"speedup12", "Speed Up", "speedup", "Version 1.20", 4},
+        {"speedup10", "Speed Up", "speedup", "Version 1.00", 5},
+        {"surfplnt", "Surf Planet", "surfplnt", "Version 4.1", 0},
+        {"surfplnt40", "Surf Planet", "surfplnt", "Version 4.0", 1},
+        {"surfplnt31", "Surf Planet", "surfplnt", "Version 3.1", 2},
+        {"surfplnt30", "Surf Planet", "surfplnt", "Version 3.0", 3},
+        {"surfplnt20", "Surf Planet", "surfplnt", "Version 2.0", 4},
+        {"surfplnt12", "Surf Planet", "surfplnt", "Version 1.2", 5},
+        {"surfplnt10", "Surf Planet", "surfplnt", "Version 1.0", 6},
         /* Gaelco C82 */
-        {"rollext", "Rolling Extreme"},
+        {"rollext", "Rolling Extreme", "rollext", "", 0},
         /* Gaelco PowerVR (Neon 250) */
-        {"atvtrack", "ATV Track"},
-        {"atvtracka", "ATV Track (set 2)"},
-        {"gfootbal", "Gaelco Football"},
-        {"smashdrv", "Smashing Drive"},
-        {"smashdrvb", "Smashing Drive (UK)"},
-        {"smashdrvs", "Smashing Drive (Spain, Portugal)"},
+        {"atvtrack", "ATV Track", "atvtrack", "Set 1", 0},
+        {"atvtracka", "ATV Track", "atvtrack", "Set 2", 1},
+        {"gfootbal", "Gaelco Football", "gfootbal", "", 0},
+        {"smashdrv", "Smashing Drive", "smashdrv", "USA (New York)", 0},
+        {"smashdrvb", "Smashing Drive", "smashdrv", "UK", 1},
+        {"smashdrvs", "Smashing Drive", "smashdrv", "Spain, Portugal", 2},
         /* SEGA Hikaru (the shared sets hikaru and mie aren't games) */
-        {"airtrix", "Air Trix"},
-        {"airtrixo", "Air Trix (original)"},
-        {"braveff", "Brave Firefighters"},
-        {"pharrier", "Planet Harriers"},
-        {"swracer", "Star Wars Racer Arcade"},
-        {"sgnascar", "NASCAR Arcade"},
-        {"sgnascaro", "NASCAR Arcade (original)"},
-        {"von4", "Cyber Troopers Virtual-On Force"},
+        {"airtrix", "Air Trix", "airtrix", "Revision A", 0},
+        {"airtrixo", "Air Trix", "airtrix", "Original", 1},
+        {"braveff", "Brave Firefighters", "braveff", "", 0},
+        {"pharrier", "Planet Harriers", "pharrier", "", 0},
+        {"swracer", "Star Wars Racer Arcade", "swracer", "", 0},
+        {"sgnascar", "NASCAR Arcade", "sgnascar", "Revision A", 0},
+        {"sgnascaro", "NASCAR Arcade", "sgnascar", "Original", 1},
+        {"von4", "Cyber Troopers Virtual-On Force", "von4", "", 0},
     };
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;

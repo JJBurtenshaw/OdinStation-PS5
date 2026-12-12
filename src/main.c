@@ -3575,6 +3575,12 @@ void app_start_game(int index, bool resume)
     app.game = g;
     app.game_index = index;
     app.global.last_game = index;
+#if defined(STATION_ODIN)
+    /* a version picked from its game's menu: the shelf comes back on its game */
+    for (int i = 0; g->set_hidden && i < app.library.count; ++i)
+        if (!app.library.games[i].set_hidden && !strcmp(app.library.games[i].set, g->set))
+            app.global.last_game = i;
+#endif
     config_save(&app.global, app.paths.config);
     GameStats *st = stats_get(g->id);
     if (st)

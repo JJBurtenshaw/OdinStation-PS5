@@ -1636,6 +1636,36 @@ static void host_titles(Library *lib)
 }
 #endif
 
+#if defined(STATION_ODIN)
+/* A game's MAME sets are one game on the shelf: its best one (the USA's where there is one, else MAME's parent; the
+ * console's before a share's), the others hidden and offered as it starts */
+static void odin_groups(Library *lib)
+{
+    for (int i = 0; i < lib->count; ++i)
+    {
+        Game *g = &lib->games[i];
+        const OdinTitle *t = odin_title_of(g->path);
+        str_copy(g->set, sizeof(g->set), t ? t->group : g->path);
+        str_copy(g->version, sizeof(g->version), t ? t->version : "");
+        g->set_rank = (t ? t->rank : 0) * 2 + (strncmp(g->path, "/nfs/", 5) == 0);
+        g->set_hidden = false;
+    }
+    int hidden = 0;
+    for (int i = 0; i < lib->count; ++i)
+        for (int k = 0; k < lib->count && !lib->games[i].set_hidden; ++k)
+        {
+            const Game *a = &lib->games[i], *b = &lib->games[k];
+            if (k != i && !strcmp(a->set, b->set) && (b->set_rank < a->set_rank || (b->set_rank == a->set_rank && k < i)))
+            {
+                lib->games[i].set_hidden = true;
+                ++hidden;
+            }
+        }
+    if (hidden)
+        SwanStationPS5_log("library: %d other sets of games kept for their games' version menus", hidden);
+}
+#endif
+
 void library_scan_append(Library *lib, const char *const *roots, int root_count)
 {
     for (int i = 0; i < root_count; ++i)
@@ -1644,6 +1674,9 @@ void library_scan_append(Library *lib, const char *const *roots, int root_count)
     drop_same_path(lib);
 #if defined(STATION_EMBEDDED)
     host_titles(lib);
+#endif
+#if defined(STATION_ODIN)
+    odin_groups(lib);
 #endif
     if (lib->count > 1)
         qsort(lib->games, (size_t)lib->count, sizeof(Game), cmp_games);

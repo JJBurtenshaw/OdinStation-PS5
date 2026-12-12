@@ -27,6 +27,13 @@ typedef struct
     int year;
     int set_rank;      /* the host's order of the game's sets (its parent set first), then the console's before a share's */
     bool set_hidden;   /* one of the game's other sets: not on the shelf */
+#elif defined(STATION_ODIN)
+    /* a game's MAME sets (its regions and versions) are one game on the shelf, its best set (odin_titles.h's rank), the
+     * others hidden and offered as it starts (coverflow.c) */
+    char set[96];      /* the game's parent set: the sets of one game share it */
+    char version[96];  /* this set's version ("USA (Atari license)"; "" for none) */
+    int set_rank;
+    bool set_hidden;   /* one of the game's other sets: not on the shelf */
 #endif
 } Game;
 

@@ -366,6 +366,9 @@ static bool hidden_game(const Game *g)
     if (g->set_hidden)
         return true; /* another set of a game on the shelf: offered as it starts (V) */
     return false;    /* (no Hide unlicensed games inside Supermodel) */
+#elif defined(STATION_ODIN)
+    if (g->set_hidden)
+        return true; /* another set of a game on the shelf: offered as it starts (V) */
 #endif
     if (!app.global.hide_unlicensed)
         return false;
@@ -3041,9 +3044,9 @@ static void draw_launch_disc(int game, float d, float t)
 
 static bool start_black; /* the frame in which the game starts: all black, with the loading text */
 
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
-#if defined(STATION_EMBEDDED)
-/* Inside another app (Supermodel): a game's sets (its releases and revisions: one game on the shelf, library.c's
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
+/* Inside another app (Supermodel), and OdinStation's MAME sets: a game's sets (its releases and revisions: one game on the shelf, library.c's
  * host_titles), a menu of them as it starts, on the best one or the one picked last time, as StereoStation's arcade
  * games' */
 #define MAX_SETS 10
@@ -3058,7 +3061,10 @@ static struct
     float t;
     int game, count, choice;
     int picked_game, picked; /* the last pick: the game's index + 1 (0 none), the set's place */
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_ODIN)
+    int start;               /* the set picked + 1, started in its game's place (S.starting); 0 none */
+#endif
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
     int index[MAX_SETS];     /* the sets' library indices, best first */
 #else
     char path[MAX_SETS][SwanStationPS5_PATH_MAX];
@@ -3066,7 +3072,7 @@ static struct
 #endif
 } V;
 
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 /* the game's sets, best first; how many */
 static int game_sets_of(int game)
 {
@@ -3137,9 +3143,13 @@ static void play_game(int game, bool ask, bool silent)
         return;
     const Game *g = &app.library.games[game];
     S.details = false;
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
+#if defined(STATION_ODIN)
+    V.start = 0;
+#else
     app_embedded_set(NULL);
+#endif
     if (ask && game_sets_of(game) >= 2)
     {
         /* which version: the one picked last time for this game, else the best */
@@ -3367,7 +3377,7 @@ static void filter_draw(void)
 
 bool shelf_idle(void)
 {
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
     if (V.open)
         return false;
 #endif
@@ -3440,7 +3450,7 @@ void shelf_screen(uint32_t pressed)
     /* O pressed with the shelf free: only such a press can start the hold-to-exit */
     const bool circle_on_shelf =
         (pressed & BIT(BTN_CIRCLE)) && !(S.dialog || S.details || P.open || F.open || S.launch_t > 0.0f
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
                                          || V.open
 #endif
                                         );
@@ -3456,7 +3466,7 @@ void shelf_screen(uint32_t pressed)
         filter_input(pressed);
         pressed = 0;
     }
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
     if (V.open)
     {
         if (pressed & (BIT(BTN_UP) | BIT(BTN_DOWN)))
@@ -3472,6 +3482,9 @@ void shelf_screen(uint32_t pressed)
 #if defined(STATION_EMBEDDED)
             play_game(V.game, false, true); /* (clears the set: it's given after) */
             app_embedded_set(app.library.games[V.index[V.choice]].path);
+#elif defined(STATION_ODIN)
+            play_game(V.game, false, true); /* (clears the set: it's given after) */
+            V.start = V.index[V.choice] + 1;
 #else
             const int game = V.game;
             play_game(game, false, true); /* (clears the set: it's given after) */
@@ -3762,6 +3775,11 @@ void shelf_screen(uint32_t pressed)
         S.launch_t = 0.0f;
         start_black = true; /* this frame is still drawn: black, not the shelf for a moment */
         config_save(&app.global, app.paths.config);
+#if defined(STATION_ODIN)
+        if (V.start > 0 && V.start <= app.library.count)
+            game = V.start - 1; /* the version picked in the menu */
+        V.start = 0;
+#endif
         app_start_game(game, S.resume);
     }
     else if (S.launch_t > 0.0f)
@@ -4154,8 +4172,8 @@ void shelf_screen(uint32_t pressed)
         }
     }
 
-#if defined(STATION_EMBEDDED) || defined(STATION_STEREO)
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_STEREO) || defined(STATION_ODIN)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
     /* a game's versions (V) */
 #else
     /* an arcade game's releases (V) */
@@ -4165,7 +4183,7 @@ void shelf_screen(uint32_t pressed)
     {
         const float t = V.t, e = 1.0f - (1.0f - t) * (1.0f - t);
         draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(0xc0000000u, t));
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
         const float w = 860, row = 64, h = 130 + V.count * row + 30, x = CENTER_X - w * 0.5f,
 #else
         const float w = 760, row = 64, h = 130 + V.count * row + 30, x = CENTER_X - w * 0.5f,
@@ -4177,7 +4195,7 @@ void shelf_screen(uint32_t pressed)
         text_draw(x + 40, y + 78, 22, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, t), ALIGN_LEFT, tr("Which version?"));
         for (int i = 0; i < V.count; ++i)
         {
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
             const Game *set = &app.library.games[V.index[i]];
 #endif
             const float ry = y + 120 + i * row;
@@ -4185,7 +4203,7 @@ void shelf_screen(uint32_t pressed)
             draw_rrect(x + 30, ry, w - 60, row - 10, TH_RADIUS_SMALL, argb_alpha(on ? TH_ROW_SELECTED : TH_PILL, t));
             if (on)
                 draw_rrect_outline(x + 30, ry, w - 60, row - 10, TH_RADIUS_SMALL, 3, argb_alpha(TH_FOCUS, t));
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
             const char *slash = strrchr(set->path, '/');
             char file[160];
             snprintf(file, sizeof(file), "%s%s", strncmp(set->path, "/nfs/", 5) ? "" : "NFS  \xc2\xb7  ",
