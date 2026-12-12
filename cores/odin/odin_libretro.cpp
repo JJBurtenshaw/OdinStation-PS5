@@ -10,7 +10,9 @@
  * on the CPU (576 x 432, 512 x 384), as Odin does at 1x. The Hikaru is drawn by Odin's Vulkan renderer on the Station
  * host's GPU, through libretro's Vulkan hardware rendering (vk_create_device, vk_hand_over).
  *
- * Not yet: the PowerVR board (ATV Track, Smashing Drive); Football Power's ball kicks
+ * The PowerVR board (ATV Track, Smashing Drive, Gaelco Football) is drawn the same way (PmxBoard).
+ *
+ * Not yet: Football Power's and Gaelco Football's ball kicks
  * (Odin's BallKick); the cabinet link; force feedback; the EEPROM/NAND settings Odin keeps in kept.bin.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -45,6 +47,9 @@
 #include "odin/machine/boards/hikaru/hikaru_gpu.hpp"
 #include "odin/machine/boards/hikaru/hikaru_draw.hpp"
 #include "odin/machine/boards/rollext/rollext.hpp"
+#include "odin/machine/boards/atvtrack/atvtrack.hpp"
+#include "odin/host/renderer/hikaru/renderer_programs.hpp"
+#include "odin/host/video/display_options.hpp"
 #include "odin/machine/core/state_file.hpp"
 #include "odin/host/gfx/host_graphics.hpp"
 #include "odin/host/gfx/vk_common.hpp"
@@ -634,6 +639,153 @@ bool vk_hand_over()
 	return true;
 }
 
+/* Gaelco's PowerVR board (Odin's atvtrack_play.cpp): ATV Track, Gaelco Football (REF. 020419), Smashing Drive
+ * (REF. 010131). Two SH-4s through Odin's code generation; the Neon 250's scenes drawn by Odin's Vulkan drawing
+ * (draw_pmx) on the host's GPU, as the Hikaru's. Its sound: the DAC's left and right (the woofer channel is not mixed
+ * in yet). Gaelco Football's balls are not in yet. */
+struct PmxBoard final : Board {
+	PmxBoard(const Game &game, const std::string &saves);
+	~PmxBoard() override
+	{
+		if (!kept.empty())
+			board->save_kept(kept);
+	}
+	void reset() override { board->reset(); }
+	void run_frame() override;
+	const std::vector<uint32_t> &picture() const override { return black; }
+	const std::vector<int16_t> &sound() const override { return board->sound(); }
+	bool save_state(const std::string &path) override { return board->save_state(path); }
+	bool load_state(const std::string &path) override { return board->load_state(path); }
+	void set_switches(const std::array<uint16_t, 4> &switches) override
+	{
+		std::array<uint8_t, 4> bytes{};
+		for (unsigned i = 0; i < 4; i++)
+			bytes[i] = static_cast<uint8_t>(switches[i]);
+		/* Smashing Drive's volume, set at each power-on as an operator would (Odin's start_volume, standard 75):
+		 * VOLUME - held down to 0, then VOLUME + */
+		const unsigned frame = board->frame(), up_from = VOLUME_FROM + volume_down + VOLUME_GAP;
+		if (volume_down && frame >= VOLUME_FROM && frame < VOLUME_FROM + volume_down)
+			bytes[0] |= 1u << 2;
+		else if (volume_down && frame >= up_from && frame < up_from + volume_up)
+			bytes[0] |= 1u << 0;
+		board->set_switches(bytes);
+	}
+	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog(analog); }
+	bool draws_on_gpu() const override { return true; }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return drawing != nullptr; }
+
+	static constexpr unsigned VOLUME_FROM = 60, VOLUME_DOWN_FRAMES = 200, VOLUME_GAP = 10, VOLUME_UP_STANDARD = 147;
+	std::unique_ptr<odin::AtvTrack> board;
+	std::unique_ptr<odin::Drawing> drawing;
+	std::string kept, game_name;
+	unsigned volume_down = 0, volume_up = 0;
+	std::vector<uint32_t> black;
+};
+
+std::unique_ptr<odin::AtvTrack> make_pmx_board(const Game &game)
+{
+	if (game.machine == "smashdrv") {
+		const std::span<const uint8_t> program = game.section("program");
+		return std::make_unique<odin::Ref010131>(
+			odin::AtvTrack::rom_of(game.section("sdra"), game.section("sdrb"), game.section("sdrc")),
+			std::vector<uint8_t>(program.begin(), program.end()));
+	}
+	std::array<std::vector<uint8_t>, odin::NandBank::CHIPS> nand;
+	for (unsigned c = 0; c < odin::NandBank::CHIPS; c++) {
+		const std::span<const uint8_t> chip = game.section("nand" + std::to_string(c));
+		nand[c].assign(chip.begin(), chip.end());
+	}
+	return std::make_unique<odin::Ref020419>(std::move(nand), game.section("fpga"));
+}
+
+PmxBoard::PmxBoard(const Game &game, const std::string &saves) : board(make_pmx_board(game)), game_name(game.name)
+{
+	board->set_name(game.name);
+	board->set_verbose(false);
+	board->set_motion_platform(game.motion_platform);
+	if (!saves.empty()) {
+		std::error_code error;
+		std::filesystem::create_directories(saves + "/" + game.name, error);
+		kept = saves + "/" + game.name + "/kept.bin";
+		board->load_kept(kept);
+	}
+	board->reset();
+	board->set_wide(0);
+	if (game.machine == "smashdrv") {
+		volume_down = VOLUME_DOWN_FRAMES;
+		volume_up = VOLUME_UP_STANDARD;
+	}
+	width = odin::Pmx1::WIDTH;
+	height = odin::Pmx1::HEIGHT;
+	black.assign(size_t{ width } * height, 0xFF000000u);
+	fps = 60.0;
+	sample_rate = odin::AtvTrack::DAC_RATE;
+	/* the operator panel, the same pins on every board (atvtrack_play.cpp) */
+	coin = { 0, 5 };
+	service = { 0, 1 };
+	test = { 0, 3 };
+}
+
+/* The Neon 250's drawing on the host's card (null: none, the card is going), the programs of the game's lists made
+ * ready first (Odin's Display::attach_scenes) */
+void PmxBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	drawing.reset();
+	if (!graphics)
+		return;
+	drawing = graphics->make_drawing();
+	std::string seed, kept_list;
+	if (!assets_folder.empty())
+		seed = assets_folder + "/shaders/" + game_name + ".txt";
+	if (!saves_folder.empty()) {
+		std::error_code error;
+		std::filesystem::create_directories(saves_folder + "/odin-shaders", error);
+		std::filesystem::create_directories(saves_folder + "/odin-programs", error);
+		kept_list = saves_folder + "/odin-shaders/" + game_name + ".txt";
+		drawing->keep_programs_in(saves_folder + "/odin-programs");
+	}
+	std::vector<uint64_t> keys;
+	for (const std::string *list : { &seed, &kept_list }) {
+		if (list->empty())
+			continue;
+		if (FILE *f = std::fopen(list->c_str(), "rb"))
+			std::fclose(f);
+		else
+			continue;
+		for (const uint64_t key : odin::read_pmx_list(*list))
+			if (std::find(keys.begin(), keys.end(), key) == keys.end())
+				keys.push_back(key);
+	}
+	drawing->set_size(1, 0);
+	drawing->prepare_pmx(keys, [](unsigned, unsigned) {});
+	if (!kept_list.empty())
+		drawing->list_pmx_in(kept_list);
+	say(RETRO_LOG_INFO, "the PowerVR scenes are drawn on the GPU (%u programs made ready: %u read back, %u compiled)",
+	    static_cast<unsigned>(keys.size()), drawing->programs_read_back(), drawing->programs_compiled());
+}
+
+/* A frame as atvtrack_play.cpp runs it: the board's frame, then its scene drawn when it rendered one, and the
+ * picture into the card's window image at the hardware's size (black while the DAC blanks) */
+void PmxBoard::run_frame()
+{
+	const odin::DisplayUpscaleMode look = drawing && drawing->draws_native() ? odin::DisplayUpscaleMode::NATIVE
+	                                                                       : odin::DisplayUpscaleMode::SNAP;
+	board->set_look(1, static_cast<unsigned>(look), drawing && drawing->sorts_per_pixel());
+	board->run_frame();
+	odin::PmxScene scene = board->take_scene();
+	if (!drawing || !vk_card)
+		return;
+	if (scene.rendered)
+		drawing->draw_pmx(scene, 1);
+	if (board->dac_blanked()) {
+		odin::vk::Image &window = vk_card->window_image(width, height);
+		vk_card->clear(vk_card->commands(), window, VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
+	} else {
+		drawing->present(odin::picture_rect(width, height), width, height);
+	}
+}
+
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
  * the rest as the game list wires each control; the analog channels 0x8000 at the centre (hikaru_host.hpp). Select
  * drops a coin, L3 is TEST, R3 the player's SERVICE */
@@ -690,6 +842,8 @@ void read_controls(Running &r)
 	}
 	for (const PortSwitch pin : r.game.grounded_pins)
 		close(pin);
+	for (const unsigned ch : r.game.grounded_analog)
+		analog[ch & 3] = 0;
 	r.board->set_switches(switches);
 	r.board->set_analog(analog);
 }
@@ -913,7 +1067,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 	const std::string machine = list.machine(name);
-	if (!odin::gaelco3d_machine(machine) && !odin::rollext_machine(machine) && machine != "hikaru") {
+	const bool powervr = machine == "atvtrack" || machine == "smashdrv";
+	if (!odin::gaelco3d_machine(machine) && !odin::rollext_machine(machine) && machine != "hikaru" && !powervr) {
 		say(RETRO_LOG_ERROR, "%s: %s", name.c_str(),
 		    machine.empty() ? "not in Odin's game list" : ("its board (" + machine + ") isn't in OdinStation yet").c_str());
 		return false;
@@ -947,7 +1102,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 			return false;
 		}
 		r->board = std::make_unique<HikaruBoard>(std::move(hikaru), r->game, saves);
-	} else if (odin::rollext_machine(r->game.machine))
+	} else if (powervr)
+		r->board = std::make_unique<PmxBoard>(r->game, saves);
+	else if (odin::rollext_machine(r->game.machine))
 		r->board = std::make_unique<RollextBoard>(r->game);
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game);

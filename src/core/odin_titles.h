@@ -44,6 +44,13 @@ static inline const OdinTitle *odin_title_of(const char *path)
         {"surfplnt10", "Surf Planet (version 1.0)"},
         /* Gaelco C82 */
         {"rollext", "Rolling Extreme"},
+        /* Gaelco PowerVR (Neon 250) */
+        {"atvtrack", "ATV Track"},
+        {"atvtracka", "ATV Track (set 2)"},
+        {"gfootbal", "Gaelco Football"},
+        {"smashdrv", "Smashing Drive"},
+        {"smashdrvb", "Smashing Drive (UK)"},
+        {"smashdrvs", "Smashing Drive (Spain, Portugal)"},
         /* SEGA Hikaru (the shared sets hikaru and mie aren't games) */
         {"airtrix", "Air Trix"},
         {"airtrixo", "Air Trix (original)"},

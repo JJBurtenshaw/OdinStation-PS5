@@ -28,7 +28,8 @@ check() { # what the core must answer: its log line
 }
 check nosuchgame "not in Odin's game list"
 check airtrix "missing"
-check atvtrack "isn't in OdinStation yet"
+check atvtrack "missing"
+check smashdrv "missing"
 check rollext "missing"
 check radikalb "missing"
 check speedup "its files aren't all there"
