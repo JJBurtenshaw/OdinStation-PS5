@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -463,6 +464,38 @@ std::string env_folder(unsigned cmd)
 
 } /* namespace */
 
+/* Odin's switches (common/env.hpp reads them from the environment), for tests on the console without a new build:
+ * <data root>/odin-env.txt, a NAME=value a line (ODIN_SH4_TRANSLATE=0: the SH-4s interpreted), set before the board
+ * is made. Lines starting with # are left out. */
+static void apply_env_file(const std::string &saves)
+{
+	if (saves.empty())
+		return;
+	const std::string path = std::filesystem::path(saves).parent_path().string() + "/odin-env.txt";
+	FILE *f = std::fopen(path.c_str(), "r");
+	if (!f)
+		return;
+	char line[256];
+	while (std::fgets(line, sizeof(line), f)) {
+		std::string text(line);
+		while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' '))
+			text.pop_back();
+		const size_t eq = text.find('=');
+		if (text.empty() || text[0] == '#' || eq == std::string::npos || eq == 0)
+			continue;
+		setenv(text.substr(0, eq).c_str(), text.substr(eq + 1).c_str(), 1);
+		say(RETRO_LOG_INFO, "env: %s (from %s)", text.c_str(), path.c_str());
+	}
+	std::fclose(f);
+}
+
+extern "C" void odinstation_exec_note(const char *what, void *base, size_t bytes)
+{
+	const uintptr_t at = reinterpret_cast<uintptr_t>(base);
+	say(RETRO_LOG_INFO, "exec: %s, %zu KB at 0x%llx-0x%llx", what, bytes >> 10, static_cast<unsigned long long>(at),
+	    static_cast<unsigned long long>(at + bytes));
+}
+
 extern "C" {
 
 RETRO_API unsigned retro_api_version(void) { return RETRO_API_VERSION; }
@@ -605,6 +638,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	const std::string list_path = games_list(folder_of(info->path));
 	const std::string name = set_of(info->path);
 
+	apply_env_file(saves);
 	odin::GameList list;
 	if (!list.load(list_path)) {
 		say(RETRO_LOG_ERROR, "can't read the game list %s", list_path.c_str());
