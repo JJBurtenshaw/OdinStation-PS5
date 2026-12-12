@@ -44,6 +44,15 @@ static inline const OdinTitle *odin_title_of(const char *path)
         {"surfplnt10", "Surf Planet (version 1.0)"},
         /* Gaelco C82 */
         {"rollext", "Rolling Extreme"},
+        /* SEGA Hikaru (the shared sets hikaru and mie aren't games) */
+        {"airtrix", "Air Trix"},
+        {"airtrixo", "Air Trix (original)"},
+        {"braveff", "Brave Firefighters"},
+        {"pharrier", "Planet Harriers"},
+        {"swracer", "Star Wars Racer Arcade"},
+        {"sgnascar", "NASCAR Arcade"},
+        {"sgnascaro", "NASCAR Arcade (original)"},
+        {"von4", "Cyber Troopers Virtual-On Force"},
     };
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;

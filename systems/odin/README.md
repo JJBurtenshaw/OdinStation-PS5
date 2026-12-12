@@ -18,7 +18,7 @@ inside the Station interface that YmirStation, TurboStation, MegaStation and Cyc
 | **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up, Surf Planet). Ball kicks, link and force feedback not in yet. |
 | Gaelco C82 | Rolling Extreme | In the core, not yet tried on a PS5. Its TMS320C82 runs through Odin's x86-64 code generation, given the PS5's executable memory (`cores/odin/ps5_exec_shim.h`). |
 | Gaelco PowerVR | ATV Track, Smashing Drive, Gaelco Football | Not started. Its 3D is drawn on the GPU. |
-| SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Not started. Its 3D is drawn on the GPU, and two SH-4s at 200 MHz need Odin's x86-64 code generation. |
+| SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Step 1: the board runs (CPUs, sound, controls) with a black screen; its renderer is step 2 ([`docs/HIKARU.md`](docs/HIKARU.md)). Needs the shared sets `hikaru` and `mie`. |
 
 The Gaelco 3D board draws its own picture on the CPU (576 × 432, as Odin does at 1x), so it needs nothing beyond
 what every Station app already has. The other boards need Odin's Vulkan renderer moved onto the Station's
@@ -76,8 +76,9 @@ Title ID: PPSA98649. Data folder: `/data/OdinStation`.
 3. **Rolling Extreme** (Gaelco C82): try it on the PS5 (its speed rests on Odin's code generation working there).
    It learns its handlebar's travel at each start: turn the left stick to both ends once. Its cabinet link and
    handlebar motor aren't in yet.
-4. **The GPU boards** (PowerVR, then Hikaru): Odin's Vulkan renderer on the Station's `VK_KHR_display` presenter, as
-   Supermodel-PS5 did for Model 3. Hikaru also has to keep up with two SH-4s at 200 MHz on Zen 2.
+4. **The GPU boards** (Hikaru, then PowerVR): Odin's Vulkan renderer through the Station host's libretro Vulkan
+   interface ([`docs/HIKARU.md`](docs/HIKARU.md)). Hikaru also has to keep up with two SH-4s at 200 MHz on Zen 2,
+   which step 1 shows.
 
 ## Credits and licences
 

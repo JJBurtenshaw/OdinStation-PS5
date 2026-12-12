@@ -27,7 +27,7 @@ check() { # what the core must answer: its log line
     echo "ok   $set: $want"
 }
 check nosuchgame "not in Odin's game list"
-check airtrix "isn't in OdinStation yet"
+check airtrix "missing"
 check atvtrack "isn't in OdinStation yet"
 check rollext "missing"
 check radikalb "missing"

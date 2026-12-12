@@ -33,7 +33,10 @@
 #include "odin/host/app/games.hpp"
 #include "odin/host/app/rom_files.hpp"
 #include "odin/host/audio/dac_stage.hpp"
+#include "odin/host/app/user_files.hpp"
 #include "odin/machine/boards/gaelco3d/gaelco3d.hpp"
+#include "odin/machine/boards/hikaru/hikaru.hpp"
+#include "odin/machine/boards/hikaru/hikaru_draw.hpp"
 #include "odin/machine/boards/rollext/rollext.hpp"
 
 namespace {
@@ -42,6 +45,7 @@ using odin::Game;
 using odin::GameControl;
 using odin::Gaelco3d;
 using odin::Rollext;
+using odin::Hikaru;
 using odin::PortSwitch;
 using odin::Role;
 
@@ -124,6 +128,28 @@ struct RollextBoard final : Board {
 	static constexpr double COUPLING = 220e-9 * (2200.0 * 2200.0 / (2200.0 + 2200.0) + 60e3);
 	odin::DacStage left{ FRONT, DAC_RATE, FRONT.r_iv, COUPLING }, right{ FRONT, DAC_RATE, FRONT.r_iv, COUPLING };
 	std::vector<int16_t> front;
+};
+
+/* SEGA Hikaru (main.cpp's play loop, without its Display): the board's CPUs, sound and JVS cabinet run, but its
+ * 3D and 2D are drawn by Odin's renderer, which isn't in the core yet: the picture stays black. Its controls come
+ * through the panel the board reads (HikaruPad), not through switches and ADC channels. */
+struct HikaruBoard final : Board {
+	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
+	void reset() override { board->reset(); }
+	void run_frame() override { board->run_frame(); }
+	const std::vector<uint32_t> &picture() const override { return black; }
+	const std::vector<int16_t> &sound() const override { return board->sound(false); }
+	bool save_state(const std::string &path) override { return board->save_state(path); }
+	bool load_state(const std::string &path) override { return board->load_state(path); }
+	void set_switches(const std::array<uint16_t, 4> &) override {}
+	void set_analog(const std::array<uint8_t, 4> &) override {}
+	struct Pad final : odin::HikaruPanel {
+		std::vector<GameControl> controls;
+		bool coin_was = false;
+		void read_inputs(odin::CabinetInputs &inputs) override;
+	} pad;
+	std::unique_ptr<Hikaru> board;
+	std::vector<uint32_t> black;
 };
 
 struct Running {
@@ -338,6 +364,47 @@ uint8_t adc(const std::array<uint8_t, 2> &span, uint16_t value)
 	return static_cast<uint8_t>(span[0] + (span[1] - span[0]) * (value / 65535.0) + 0.5);
 }
 
+HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const std::string &saves) : board(std::move(made))
+{
+	pad.controls = game.controls;
+	board->set_panel(&pad);
+	if (!saves.empty())
+		board->keep_in(odin::SaveFolder(saves + "/" + game.name));
+	board->reset();
+	width = odin::SCREEN_WIDTH;
+	height = odin::SCREEN_HEIGHT;
+	black.assign(size_t{ width } * height, 0xFF000000u);
+	fps = 1e9 / static_cast<double>(board->frame_nanoseconds());
+	sample_rate = 44100; /* the AICA's */
+}
+
+/* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
+ * the rest as the game list wires each control; the analog channels 0x8000 at the centre (hikaru_host.hpp). Select
+ * drops a coin, L3 is TEST, R3 the player's SERVICE */
+void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
+{
+	in = {};
+	for (uint16_t &channel : in.jvs_analog)
+		channel = 0x8000;
+	const bool coin = pressed(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT);
+	in.jvs_coin[0] = coin && !coin_was;
+	coin_was = coin;
+	if (pressed(0, RETRO_DEVICE_ID_JOYPAD_L3))
+		in.jvs_system |= 0x80;
+	for (unsigned player = 0; player < 2; player++)
+		if (pressed(player, RETRO_DEVICE_ID_JOYPAD_R3))
+			in.jvs_player[player] |= 0x4000;
+	for (const GameControl &control : controls) {
+		if (control.type == GameControl::Type::ANALOG) {
+			if (control.analog < 8)
+				in.jvs_analog[control.analog] = channel(control);
+			continue;
+		}
+		if (control.button.mask && control_pressed(control))
+			in.jvs_player[control.button.player & 1] |= control.button.mask;
+	}
+}
+
 /* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
  * Select drops a coin, L3 is TEST, R3 the player's SERVICE. */
 void read_controls(Running &r)
@@ -544,7 +611,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 	const std::string machine = list.machine(name);
-	if (!odin::gaelco3d_machine(machine) && !odin::rollext_machine(machine)) {
+	if (!odin::gaelco3d_machine(machine) && !odin::rollext_machine(machine) && machine != "hikaru") {
 		say(RETRO_LOG_ERROR, "%s: %s", name.c_str(),
 		    machine.empty() ? "not in Odin's game list" : ("its board (" + machine + ") isn't in OdinStation yet").c_str());
 		return false;
@@ -571,7 +638,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
-	if (odin::rollext_machine(r->game.machine))
+	if (r->game.machine == "hikaru") {
+		std::unique_ptr<Hikaru> hikaru = Hikaru::make(r->game, false);
+		if (!hikaru) {
+			say(RETRO_LOG_ERROR, "%s: the Hikaru board couldn't be built from its files", name.c_str());
+			return false;
+		}
+		r->board = std::make_unique<HikaruBoard>(std::move(hikaru), r->game, saves);
+	} else if (odin::rollext_machine(r->game.machine))
 		r->board = std::make_unique<RollextBoard>(r->game);
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game);
