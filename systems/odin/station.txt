@@ -4,5 +4,5 @@ title_id=PPSA98649
 label=ODIN
 credit1=OdinStation-PS5 by JJBurtenshaw
 credit2=the Station interface by AngelXex
-logo=station-logo.png
+logo=odinstation-logo.png
 accent=#c9a227
