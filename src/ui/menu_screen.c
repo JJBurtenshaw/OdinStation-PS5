@@ -443,7 +443,29 @@ static void shot_page(uint32_t pressed)
 }
 #endif
 
-#if !defined(STATION_EMBEDDED)
+/* the game menu's Quit to shelf, once confirmed (app_confirm_open) */
+static void menu_quit_confirmed(void)
+{
+    app_save_settings();
+    sfx_play(SFX_BACK);
+#if defined(STATION_EMBEDDED)
+    app_embedded_menu_end(EMBED_MENU_QUIT);
+    app.screen = SCREEN_GAME;
+#else
+    app_stop_game();
+    shelf_select_game(app.global.last_game);
+#endif
+}
+
+#if defined(STATION_EMBEDDED)
+/* the game menu's Reset, once confirmed (app_confirm_open): the host resets its board */
+static void menu_reset_confirmed(void)
+{
+    state_save_flush();
+    host_reset();
+    app.screen = SCREEN_GAME;
+}
+#else
 /* the game menu's Reset, once confirmed (app_confirm_open) */
 static void menu_reset_confirmed(void)
 {
@@ -713,30 +735,17 @@ void menu_screen(uint32_t pressed)
             return;
 #endif
         case MI_RESET:
-#if defined(STATION_EMBEDDED)
-            state_save_flush();
-            host_reset();
-            app.screen = SCREEN_GAME;
-#else
-            /* asked first: what isn't saved is lost (menu_reset_confirmed) */
+            /* asked first, X to go ahead: what isn't saved is lost (menu_reset_confirmed) */
             app_confirm_open(ICON_REFRESH, "Reset the game?",
                              "The game starts again from the beginning, as when the console's reset button is pressed. "
                              "Anything you haven't saved will be lost.",
                              "Reset", menu_reset_confirmed);
-#endif
             return;
         case MI_QUIT:
-#if defined(STATION_EMBEDDED)
-            app_save_settings();
-            sfx_play(SFX_BACK);
-            app_embedded_menu_end(EMBED_MENU_QUIT);
-            app.screen = SCREEN_GAME;
-            return;
-#endif
-            app_save_settings();
-            sfx_play(SFX_BACK);
-            app_stop_game();
-            shelf_select_game(app.global.last_game);
+            /* asked first too (menu_quit_confirmed) */
+            app_confirm_open(ICON_DOOR_EXIT, "Quit to the shelf?",
+                             "The game stops and the shelf opens. Anything you haven't saved will be lost.", "Quit",
+                             menu_quit_confirmed);
             return;
         default:
             break;
