@@ -1167,7 +1167,7 @@ static float details_grow(const Game *g, PlatTexture *tex, float det)
 #define POSTER_STRIPS 32 /* columns: the texture's lines stay straight across a turned poster */
 #define POSTER_ROWS 8    /* and rows: each cell's two triangles bend them less (no perspective-correct UVs) */
 #define POSTER_SCALE 0.70f /* a picture's height, over a snap case's place: room around each */
-#define POSTER_MAX_H 720.0f /* the tallest a picture grows (Details, starting): clear of the header and Details' panel */
+#define POSTER_MAX_H 600.0f /* the tallest a picture grows (Details, starting): clear of the header and Details' panel */
 
 static int split_two_lines(float size, int weight, float maxw, const char *s, char *a, char *b, size_t n);
 
@@ -1306,7 +1306,7 @@ static void draw_poster(PlatTexture *tex, const Game *g, float cx, float table, 
      * churn the art cache's slots, loading pictures again each frame) */
     const int detail_kind = go > 0.0f ? poster_detail_kind(g) : -1;
     const bool cabinet = detail_kind >= 0;
-    const float keep = cabinet ? 1.0f - go : 1.0f, zoom = cabinet ? 1.0f : 1.0f + 0.45f * go;
+    const float keep = cabinet ? 1.0f - go : 1.0f, zoom = cabinet ? 1.0f : 1.0f + 0.2f * go;
     const uint32_t ta = (uint32_t)(((tint >> 24) & 0xffu) * keep);
     const uint32_t ptint = (tint & 0x00ffffffu) | ta << 24;
     int tw = 0, th = 0;
@@ -1386,14 +1386,14 @@ static void draw_poster(PlatTexture *tex, const Game *g, float cx, float table, 
     poster_persp = 0.0f;
     if (cabinet)
     {
-        /* its cabinet: from the poster's middle, growing from 60 % to half again the poster's height as it comes
+        /* its cabinet: from the poster's middle, growing from 60 % to 1.2 times the poster's height as it comes
          * (kept on the screen, under the title and over the hints) */
         PlatTexture *board = art_get(g, detail_kind);
         if (board)
         {
             int bw = 1, bh = 1;
             plat_texture_size(board, &bw, &bh);
-            const float size = fminf(ph * (0.6f + 0.9f * go), plat_height() * 0.7f), sc = fminf(size / bh, size * 1.3f / bw);
+            const float size = fminf(ph * (0.6f + 0.6f * go), plat_height() * 0.6f), sc = fminf(size / bh, size * 1.3f / bw);
             const float dw = bw * sc, dh = bh * sc;
             const uint32_t ba = (uint32_t)(((tint >> 24) & 0xffu) * go);
             plat_draw_texture(board, cx - dw * 0.5f, mid - dh * 0.5f, dw, dh, (tint & 0x00ffffffu) | ba << 24, true);
