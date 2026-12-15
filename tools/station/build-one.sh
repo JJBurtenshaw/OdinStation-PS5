@@ -32,6 +32,7 @@
 #                     zipped as <App>-PS5-vX.Y.Z-rc1.zip. Put it on the console with tools/station/upload.sh; it is never
 #                     published. The in-app updater offers it X.Y.Z once that is released.
 #   BETA              a beta, the same way: BETA=1 builds X.Y.Z-beta1 (not with RC)
+#   DEV               a development build, the same way: DEV=1 builds X.Y.Z-dev1 (not with RC or BETA)
 #
 # Needs (Ubuntu 24.04): sudo apt install clang-18 lld-18 llvm-18 make ninja-build ccache pkg-config python3 python3-venv
 #                       tar unzip wget curl cmake
@@ -317,5 +318,6 @@ profile=src/profiles/$SYSTEM.h
 version=$(sed -n 's/^#define SwanStationPS5_VERSION "\([A-Za-z0-9._-]*\)".*/\1/p' "$profile" 2>/dev/null | head -n 1)
     [[ -z $version || -z ${RC:-} ]] || version+="-rc$RC" # a release candidate (RC=N)
     [[ -z $version || -z ${BETA:-} ]] || version+="-beta$BETA" # a beta (BETA=N)
+    [[ -z $version || -z ${DEV:-} ]] || version+="-dev$DEV" # a development build (DEV=N)
 release=dist/$APP_NAME-PS5-v$version.zip
 if [[ -n $version && -f $release ]]; then echo "Release:    $YS_DIR/$release (attach this one to a GitHub release)"; fi
