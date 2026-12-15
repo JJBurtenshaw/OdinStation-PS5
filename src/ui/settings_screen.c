@@ -465,8 +465,6 @@ static const Row ABOUT[] = {
      true, NO_FIELD, NULL, 0, 0},
     {NULL, "Drives", "The console's storage, extended storage and USB drives: each one's free space, size and games. {Cross}: the list.", K_ACTION, APPLY_NOW,
      SP_DRIVES_PAGE, true, NO_FIELD, NULL, 0, 0},
-    {NULL, "Setup at next start", "On: the next time " SwanStationPS5_TITLE " starts, the setup comes before the shelf (then this turns itself off).", K_TOGGLE, APPLY_NOW,
-     SP_NONE, true, BOOL_FIELD(setup_next_start), OFF_ON, 2, 0},
     {NULL, "Run setup again", "The pages of the first start: language, theme, where your games are, BIOS, screen and sound, the game menu's buttons, going online.", K_ACTION, APPLY_NOW,
      SP_SETUP, true, NO_FIELD, NULL, 0, 0},
     {NULL, "Data folder", "Saves, states, covers and settings live here.", K_INFO, APPLY_NOW, SP_DATA,
