@@ -77,14 +77,6 @@ static const Row ODIN_VERSION[] = {
      K_INFO, APPLY_NOW, SP_VERSION, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
-static const Row ODIN_CREDITS[] = {
-    /* About's credits: who made the app, the interface and the emulator (everyone else: Credits and licences) */
-    {NULL, "Made by", SwanStationPS5_TITLE "-PS5, by JJBurtenshaw.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"JJBurtenshaw"}, 1, 0, NULL},
-    {NULL, "Interface", "The interface, SwanStationPS5's, by AngelXex.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"AngelXex"}, 1, 0, NULL},
-};
-
 static const Row ODIN_PEOPLE[] = {
     {"People", "Who's playing", "Profiles: each person keeps their own saves, save states, settings, play time and favourites. Games and covers are shared.",
      K_ACTION, APPLY_NOW, SP_WHO, true, NO_FIELD, NULL, 0, 0, NULL},
@@ -138,7 +130,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(SYSTEM, "Who's playing", ODIN_PEOPLE),
     SWAP(ABOUT, "Version", ODIN_VERSION),
     DROP(ABOUT, "BIOS"),
-    SWAP(ABOUT, "Created by", ODIN_CREDITS),
+    DROP(ABOUT, "Created by"),
     DROP(ABOUT, "Check for updates"),
     DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };

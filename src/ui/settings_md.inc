@@ -84,11 +84,7 @@ static const Row MD_BIOS_ROW[] = {
 };
 
 static const Row MD_CREDITS[] = {
-    /* About's credits: who made the app, the interface and the emulator (everyone else: Credits and licences) */
-    {NULL, "Made by", SwanStationPS5_TITLE "-PS5, by JJBurtenshaw.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"JJBurtenshaw"}, 1, 0, NULL},
-    {NULL, "Interface", "The interface, SwanStationPS5's, by AngelXex.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"AngelXex"}, 1, 0, NULL},
+    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
     {NULL, "Emulator", "BlastEm, the Mega Drive emulator, by Michael Pavone.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
      (const char *const[]){"Michael Pavone"}, 1, 0, NULL},
 };
