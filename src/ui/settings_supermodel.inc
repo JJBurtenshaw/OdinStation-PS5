@@ -18,13 +18,6 @@ static const Row SUPERMODEL_COVERS_ALL[] = {
      APPLY_NOW, SP_EXPORT_ART, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
-static const Row SUPERMODEL_CREDITS[] = {
-    {NULL, "Made by", "Supermodel-PS5, by JJBurtenshaw.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"JJBurtenshaw"}, 1, 0, NULL},
-    {NULL, "Interface", "The interface, SwanStationPS5's, by AngelXex.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"AngelXex"}, 1, 0, NULL},
-};
-
 static const Row SUPERMODEL_PEOPLE[] = {
     {"People", "Who's playing", "Profiles: each person keeps their own play time and favourites on the shelf. Games and covers are shared.",
      K_ACTION, APPLY_NOW, SP_WHO, true, NO_FIELD, NULL, 0, 0, NULL},
@@ -72,7 +65,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(ABOUT, "BIOS"),
     DROP(ABOUT, "Setup at next start"),
     DROP(ABOUT, "Run setup again"),
-    SWAP(ABOUT, "Created by", SUPERMODEL_CREDITS),
+    DROP(ABOUT, "Created by"),
     DROP(ABOUT, "Check for updates"),
     DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };

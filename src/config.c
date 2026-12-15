@@ -546,7 +546,11 @@ static bool config_apply(Settings *s, const char *path)
         else if (strcmp(key, "quick_resume") == 0)
             s->quick_resume = as_bool(value);
         else if (strcmp(key, "crt") == 0)
+#if defined(SwanStationPS5_STATION)
+            s->crt = 0; /* the Station apps have no CRT scanlines row: the Shader list's CRT shaders instead */
+#else
             s->crt = atoi(value) % 3;
+#endif
         else if (strcmp(key, "border") == 0)
             s->border = atoi(value) % 3;
         else if (strcmp(key, "remote") == 0)

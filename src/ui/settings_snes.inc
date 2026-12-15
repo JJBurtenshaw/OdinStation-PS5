@@ -129,11 +129,7 @@ static const Row SNES_FIRMWARE_ROW[] = {
 };
 
 static const Row SNES_CREDITS[] = {
-    /* About's credits: who made the app, the interface and the emulator (everyone else: Credits and licences) */
-    {NULL, "Made by", SwanStationPS5_TITLE "-PS5, by JJBurtenshaw.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"JJBurtenshaw"}, 1, 0, NULL},
-    {NULL, "Interface", "The interface, SwanStationPS5's, by AngelXex.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"AngelXex"}, 1, 0, NULL},
+    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
     {NULL, "Emulator", "bsnes, the Super Nintendo emulator, by Near (byuu) and its contributors.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
      (const char *const[]){"Near"}, 1, 0, NULL},
 };
@@ -166,7 +162,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Touchpad as a mouse", SNES_MOUSE),
     DROP(CONTROLS, "Light gun"),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", SNES_SAVES),
     SWAP(LIBRARY, "Jewel cases", SNES_BOXES),
     SWAP(LIBRARY, "Cover lighting", SNES_LIGHTING),

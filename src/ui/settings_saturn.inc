@@ -89,11 +89,7 @@ static const Row SATURN_SAVES[] = {
 };
 
 static const Row SATURN_CREDITS[] = {
-    /* About's credits: who made the app, the interface and the emulator (everyone else: Credits and licences) */
-    {NULL, "Made by", SwanStationPS5_TITLE "-PS5, by JJBurtenshaw.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"JJBurtenshaw"}, 1, 0, NULL},
-    {NULL, "Interface", "The interface, SwanStationPS5's, by AngelXex.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"AngelXex"}, 1, 0, NULL},
+    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
     {NULL, "Emulator", "Ymir, the Sega Saturn emulator, by StrikerX3.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
      (const char *const[]){"StrikerX3"}, 1, 0, NULL},
 };
@@ -134,7 +130,7 @@ static const StationSwap STATION_SWAPS[] = {
     /* not yet: they save the game every frame, and Ymir's save states are much larger than SwanStation's */
     DROP(SYSTEM, "Rewind"),
     DROP(SYSTEM, "Run-ahead"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(ABOUT, "Version", SATURN_VERSION),
     DROP(ABOUT, "BIOS"),
     SWAP(ABOUT, "Created by", SATURN_CREDITS),
