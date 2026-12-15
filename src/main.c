@@ -5562,8 +5562,9 @@ resume:;
             }
         }
 #endif
-#if defined(STATION_TEST_CORE) && !defined(STATION_EMBEDDED)
-        /* StubStation: what it is, the first time the shelf shows (Settings > About > Startup notice) */
+#if defined(STATION_STUB) && !defined(STATION_EMBEDDED)
+        /* StubStation alone: what it is, the first time the shelf shows (Settings > About > Startup notice). Not every
+         * app still on the test core: a new Station app or Supermodel's shelf never shows it. */
         static bool test_told;
         if (!test_told && app.screen == SCREEN_LIBRARY)
         {
