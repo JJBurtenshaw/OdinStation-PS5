@@ -92,7 +92,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Touchpad as a mouse"),
     DROP(CONTROLS, "Light gun"),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", VB_SAVES),
     SWAP(LIBRARY, "Jewel cases", VB_BOXES),
     SWAP(LIBRARY, "Cover lighting", VB_LIGHTING),

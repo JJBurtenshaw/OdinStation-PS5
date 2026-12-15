@@ -162,7 +162,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Touchpad as a mouse", SNES_MOUSE),
     DROP(CONTROLS, "Light gun"),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", SNES_SAVES),
     SWAP(LIBRARY, "Jewel cases", SNES_BOXES),
     SWAP(LIBRARY, "Cover lighting", SNES_LIGHTING),

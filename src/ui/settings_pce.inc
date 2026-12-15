@@ -99,7 +99,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Touchpad as a mouse"),
     DROP(CONTROLS, "Light gun"),
     DROP(CONTROLS, "Stick response"), /* the pad is digital: the stick is only a D-pad here */
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", PCE_SAVES),
     DROP(LIBRARY, "Case size"), /* every game in a CD jewel case */
     SWAP(LIBRARY, "Disc animation", PCE_LAUNCH), /* CDs and HuCards */

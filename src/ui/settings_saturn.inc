@@ -130,7 +130,7 @@ static const StationSwap STATION_SWAPS[] = {
     /* not yet: they save the game every frame, and Ymir's save states are much larger than SwanStation's */
     DROP(SYSTEM, "Rewind"),
     DROP(SYSTEM, "Run-ahead"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(ABOUT, "Version", SATURN_VERSION),
     DROP(ABOUT, "BIOS"),
     SWAP(ABOUT, "Created by", SATURN_CREDITS),

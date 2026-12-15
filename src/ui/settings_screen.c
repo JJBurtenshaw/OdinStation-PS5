@@ -546,7 +546,9 @@ static Tab TABS[] = {
     TAB("System", ICON_CPU, SYSTEM),
     TAB("About", ICON_INFO_CIRCLE, ABOUT),
 };
-#define TAB_COUNT (int)(sizeof(TABS) / sizeof(TABS[0]))
+#define TAB_MAX (int)(sizeof(TABS) / sizeof(TABS[0]))
+static int tab_count = TAB_MAX; /* fewer once the Station apps' Graphics tab is folded into Display (ensure_rows) */
+#define TAB_COUNT tab_count
 
 /* SwanStation's own core options (swanstation_options.h, made by tools/gen_swanstation_options.py), added to
  * the tab each belongs to: console and advanced to System, enhancements to Graphics, display to Display, and
@@ -890,11 +892,6 @@ static const char *const STATION_STICK[] = {"Off", "On"}; /* a switch: Off, then
 
 static const unsigned char STATION_STICK_ORDER[] = {STICK_DPAD_OFF, STICK_DPAD_AUTO};
 
-static const Row STATION_HOTKEYS[] = {
-    {"Buttons", "Touchpad shortcuts", "Hold the {Touchpad} and press: {R2} fast forward, {Square} screenshot, {Triangle} start/pause the timer, {Circle} reset it.",
-     K_INFO, APPLY_NOW, SP_HOTKEYS, true, NO_FIELD, NULL, 0, 0, NULL},
-};
-
 static const Row STATION_GAME_MENU[] = {
     {"Game menu", "Game menu combination", "The buttons that open the game menu during a game: {Touchpad} + {R3}, {L3} + {R3} or {Options} + {Touchpad}. How long they must be held is set in Game menu hold time.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(menu_combo), MENU_COMBOS, 3, 0, NULL},
@@ -902,6 +899,8 @@ static const Row STATION_GAME_MENU[] = {
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(menu_hold), MENU_HOLDS, 3, 0, NULL},
     {NULL, "Game menu reminder", "When a game starts, a notice says which buttons open the game menu. Off: no notice; the combination still works.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(menu_reminder), OFF_ON, 2, 0, NULL},
+    {NULL, "Touchpad shortcuts", "Hold the {Touchpad} and press: {R2} fast forward, {Square} screenshot, {Triangle} start/pause the timer, {Circle} reset it.",
+     K_INFO, APPLY_NOW, SP_HOTKEYS, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
 static const Row STATION_PICTURE[] = {
@@ -1037,6 +1036,15 @@ static void station_rows(Tab *tab)
         for (size_t w = 0; w < sizeof(STATION_SWAPS) / sizeof(STATION_SWAPS[0]); ++w)
             if (STATION_SWAPS[w].tab == base && !strcmp(STATION_SWAPS[w].name, base[i].name))
                 swap = &STATION_SWAPS[w];
+        /* every Station app: no CRT scanlines (the Shader list's CRT shaders do it better), and the PS5SX2 Helper row
+         * only when that helper is installed (its list, /data/whitelist.txt, is there) */
+        if (!strcmp(base[i].name, "CRT scanlines") ||
+            (base[i].special == SP_WHITELIST && access("/data/whitelist.txt", F_OK) != 0))
+        {
+            if (base[i].group && !carry)
+                carry = base[i].group;
+            continue;
+        }
         if (!swap)
         {
             rows[n] = base[i];
@@ -1112,6 +1120,46 @@ static void host_rows(Tab *tab)
 }
 #endif
 
+#if defined(SwanStationPS5_STATION) && !defined(STATION_EMBEDDED)
+/* Every Station app: what is left of Graphics (Upscale, YmirStation's video rows) goes at the end of Display, and the
+ * Graphics tab is taken out */
+static void station_graphics_into_display(void)
+{
+    int display = -1, graphics = -1;
+    for (int t = 0; t < tab_count; ++t)
+    {
+        if (TABS[t].base == DISPLAY)
+            display = t;
+        if (TABS[t].base == GRAPHICS)
+            graphics = t;
+    }
+    if (display < 0 || graphics < 0)
+        return;
+    const int extra = TABS[graphics].count;
+    Row *rows = extra ? malloc(sizeof(Row) * (size_t)(TABS[display].count + extra)) : NULL;
+    if (extra && !rows)
+        return;
+    if (rows)
+    {
+        int n = 0;
+        for (int i = 0; i < TABS[display].count; ++i)
+            rows[n++] = TABS[display].rows[i];
+        for (int i = 0; i < extra; ++i)
+        {
+            rows[n] = TABS[graphics].rows[i];
+            if (i == 0 && !rows[n].group)
+                rows[n].group = "Graphics";
+            ++n;
+        }
+        TABS[display].rows = rows;
+        TABS[display].count = n;
+    }
+    for (int t = graphics; t + 1 < tab_count; ++t)
+        TABS[t] = TABS[t + 1];
+    --tab_count;
+}
+#endif
+
 static void ensure_rows(void)
 {
     if (ss_rows_built)
@@ -1125,6 +1173,9 @@ static void ensure_rows(void)
         host_rows(&TABS[t]);
 #endif
     }
+#if !defined(STATION_EMBEDDED)
+    station_graphics_into_display();
+#endif
     return;
 #endif
     for (int t = 0; t < TAB_COUNT; ++t)
@@ -2748,7 +2799,7 @@ static void draw_header(void)
 static void draw_tabs(void)
 {
     const float y = 146, h = 58, icon = 28, size = 22, gap = 6;
-    float widths[TAB_COUNT], total = 0;
+    float widths[TAB_MAX], total = 0;
     for (int i = 0; i < TAB_COUNT; ++i)
     {
         widths[i] = 28 + icon + 12 + text_width(size, i == S.tab ? FONT_BOLD : FONT_REGULAR, tr(TABS[i].name)) + 28;

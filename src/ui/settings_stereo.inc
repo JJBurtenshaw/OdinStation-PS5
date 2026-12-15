@@ -89,7 +89,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Touchpad as a mouse"),
     SWAP(CONTROLS, "Light gun", STEREO_GUN),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     DROP(LIBRARY, "Memory cards"), /* no Saves screen (STATION_NO_SAVES_SCREEN): none of its games keeps save RAM */
     SWAP(LIBRARY, "Disc animation", STEREO_LAUNCH), /* cartridges only */
     DROP(LIBRARY, "Case size"), /* snap cases, boxes and Disk System cases, each its own size */

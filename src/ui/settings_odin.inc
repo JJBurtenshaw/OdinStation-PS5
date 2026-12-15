@@ -105,7 +105,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Touchpad as a mouse"),
     SWAP(CONTROLS, "Light gun", ODIN_AIM),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", ODIN_SAVES),
     /* the arcade shelf (Supermodel-PS5's): title screens as posters, no discs or cases */
     DROP(LIBRARY, "Disc animation"),

@@ -83,7 +83,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Touchpad as a mouse"),
     DROP(CONTROLS, "Light gun"),
     DROP(CONTROLS, "Stick response"),
-    SWAP(CONTROLS, "Touchpad shortcuts", STATION_HOTKEYS),
+    DROP(CONTROLS, "Touchpad shortcuts"),
     SWAP(LIBRARY, "Memory cards", STUB_SAVES),
     SWAP(LIBRARY, "Disc animation", STUB_LAUNCH), /* discs and cartridges, each on its own */
 #if defined(STATION_JEWEL_ONLY) || defined(STATION_DVD_ONLY)
