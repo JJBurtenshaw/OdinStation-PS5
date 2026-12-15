@@ -87,6 +87,17 @@ endif
 STATION_DEFINITIONS += STATION_BETA=$(BETA)
 endif
 export BETA
+# DEV=N: a development build, the same way: X.Y.Z-devN, its zip <App>-PS5-vX.Y.Z-devN.zip (not with RC or BETA)
+ifneq ($(DEV),)
+ifneq ($(RC)$(BETA),)
+$(error DEV with RC or BETA: one of them)
+endif
+ifeq ($(shell echo '$(DEV)' | grep -xE '[1-9][0-9]*'),)
+$(error DEV must be a number from 1: DEV=1 builds X.Y.Z-dev1)
+endif
+STATION_DEFINITIONS += STATION_DEV=$(DEV)
+endif
+export DEV
 
 # v2: Vulkan through the linked RADV driver (APP_VULKAN=0 builds without it).
 APP_VULKAN ?= 1

@@ -24,6 +24,7 @@ for s in "${systems[@]}"; do
     version=$(sed -n 's/^#define SwanStationPS5_VERSION "\([A-Za-z0-9._-]*\)".*/\1/p' "$profile" | head -n 1)
     [[ -z $version || -z ${RC:-} ]] || version+="-rc$RC" # a release candidate (RC=N)
     [[ -z $version || -z ${BETA:-} ]] || version+="-beta$BETA" # a beta (BETA=N)
+    [[ -z $version || -z ${DEV:-} ]] || version+="-dev$DEV" # a development build (DEV=N)
     zips+=("$root/dist/$app-PS5-v$version.zip")
 done
 printf '\n\033[1mRelease zips:\033[0m\n'
