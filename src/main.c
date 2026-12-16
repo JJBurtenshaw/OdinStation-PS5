@@ -3297,7 +3297,7 @@ static void game_help_draw(void)
     else
         str_copy(menu, sizeof(menu), combo);
     char test[48];
-    snprintf(test, sizeof(test), "{Up} %s", tr("(hold)")); /* the core's TestButton: D-pad up held a second */
+    snprintf(test, sizeof(test), "{Up} %s", tr("(hold)")); /* the core's TestButton: D-pad up held two seconds */
     const char *lines[][2] = {{menu, tr("Game menu")},
                               {"{Touchpad}", tr("Insert coin")},
                               {"{Options}", tr("Start")},
@@ -3336,6 +3336,7 @@ static void game_help_draw(void)
  * <cache>/nfs-game, which keeps the last game's only: starting it again copies nothing. */
 static bool copy_file(const char *from, const char *to, EmbedProgressFn progress, void *user, char *error, size_t size);
 int odin_retro_odinstation_sets_of(const char *list_path, const char *name, char *out, size_t size);
+void odin_retro_odinstation_dpad(int up, int down);
 
 #define NFS_COPY_SETS 12
 
@@ -4222,6 +4223,11 @@ static void game_screen(PadState *pads)
         app_draw_game(255);
         return;
     }
+#if defined(STATION_ODIN)
+    /* the board's TEST button is player 1's own D-pad up held (cores/odin, TestButton): the D-pad alone, not a stick
+     * that drives it (Left stick as D-pad) nor a button mapped to it */
+    odin_retro_odinstation_dpad((pads[0].buttons & BIT(BTN_UP)) != 0, (pads[0].buttons & BIT(BTN_DOWN)) != 0);
+#endif
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
     {
         if (i == 0 && (fast || back))
