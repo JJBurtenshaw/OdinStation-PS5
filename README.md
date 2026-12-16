@@ -39,7 +39,6 @@ list (`odin-games.json`) comes with the app, so the sets are checked against the
 | R2 / L2 | Accelerator / brake (analog when the game has a pedal) |
 | Cross, Circle, Square, Triangle, L1, R1 | Buttons 1 to 6 as Odin's game list names them (where the list gives a button its own pad input, that one instead) |
 | D-pad up, held 2 s | TEST (operator menu); in it, D-pad down is SERVICE (the next item) |
-| R3 | SERVICE |
 
 Football Power's ball kicks, the cabinet link, force feedback and the operator settings Odin keeps between runs aren't
 in yet.

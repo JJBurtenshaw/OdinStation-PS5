@@ -462,7 +462,8 @@ std::optional<unsigned> role_button(Role role)
 	/* (a second lever's switches, Role::STICK2_*: the right stick alone, control_pressed; the D-pad is the first's) */
 	switch (role) {
 	case Role::START: return RETRO_DEVICE_ID_JOYPAD_START;
-	case Role::SERVICE: return RETRO_DEVICE_ID_JOYPAD_R3;
+	case Role::SERVICE: return std::nullopt; /* (SERVICE is D-pad down in the test menu, TestButton: on R3 it was a
+	                                          * free credit, and L3 + R3 opens the game menu) */
 	case Role::UP: case Role::STICK_UP: return RETRO_DEVICE_ID_JOYPAD_UP;
 	case Role::DOWN: case Role::STICK_DOWN: return RETRO_DEVICE_ID_JOYPAD_DOWN;
 	case Role::LEFT: case Role::STICK_LEFT: return RETRO_DEVICE_ID_JOYPAD_LEFT;
@@ -1056,7 +1057,8 @@ void PmxBoard::run_frame()
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
  * the rest as the game list wires each control; the analog channels 0x8000 at the centre (hikaru_host.hpp). Select
- * drops a coin, D-pad up held is TEST (TestButton), R3 the player's SERVICE */
+ * drops a coin, D-pad up held is TEST and D-pad down in it SERVICE (TestButton). R3 is nothing: the game took its
+ * SERVICE as a free credit. */
 void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 {
 	in = {};
@@ -1070,9 +1072,6 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 		in.jvs_system |= 0x80;
 	if (service)
 		in.jvs_player[0] |= 0x4000;
-	for (unsigned player = 0; player < 2; player++)
-		if (pressed(player, RETRO_DEVICE_ID_JOYPAD_R3) && !gun_in(player)) /* (with the gun, R3 centres its aim) */
-			in.jvs_player[player] |= 0x4000;
 	for (const GameControl &control : controls) {
 		if (control.type == GameControl::Type::ANALOG) {
 			if (control.analog < 8)
@@ -1085,7 +1084,7 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 }
 
 /* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
- * Select drops a coin, D-pad up held is TEST (TestButton), R3 the player's SERVICE. */
+ * Select drops a coin, D-pad up held is TEST and D-pad down in it SERVICE (TestButton). */
 void read_controls(Running &r)
 {
 	std::array<uint16_t, 4> switches{};
@@ -1104,7 +1103,7 @@ void read_controls(Running &r)
 	bool service = false;
 	if (test_button.frame(service))
 		close(r.board->test);
-	if (service || pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
+	if (service)
 		close(r.board->service);
 	for (const GameControl &control : r.game.controls) {
 		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
