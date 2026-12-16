@@ -239,6 +239,10 @@ std::string assets_folder, saves_folder; /* the core's assets (the game list, Od
  * 3D and 2D are drawn by Odin's renderer, which isn't in the core yet: the picture stays black. Its controls come
  * through the panel the board reads (HikaruPad), not through switches and ADC channels. */
 bool vk_hand_over();
+bool vk_send_frame();
+bool vk_set_image();
+/* The time of the last retro_run, for the Hikaru's log lines */
+uint64_t retro_run_us;
 
 struct HikaruBoard final : Board {
 	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
@@ -288,6 +292,7 @@ struct HikaruBoard final : Board {
 	bool posted = false; /* a drawing given to the thread and not waited for */
 	bool taken = false;  /* a frame taken from the board (take_frame), to be drawn */
 	bool handed = false; /* this run's picture handed to the host */
+	std::atomic<bool> sent{ false }; /* the drawing's commands sent (vk_send_frame) */
 	void finish()
 	{
 		if (posted) {
@@ -299,8 +304,10 @@ struct HikaruBoard final : Board {
 	struct Times {
 		unsigned frames = 0, compiled = 0;
 		uint64_t board = 0, board_worst = 0, wait = 0, wait_worst = 0, parts[5] = {}, parts_at[5] = {};
-		std::atomic<uint64_t> draw{ 0 }, draw_worst{ 0 };
+		uint64_t run = 0, run_worst = 0, rest = 0, rest_worst = 0;
+		std::atomic<uint64_t> draw{ 0 }, draw_worst{ 0 }, send{ 0 }, send_worst{ 0 };
 	} times;
+	uint64_t last_board_us = 0;
 	void tell_times();
 	const std::vector<int16_t> &sound() const override { return board->sound(false); }
 	bool save_state(const std::string &path) override { return board->save_state(path); }
@@ -659,13 +666,19 @@ void HikaruBoard::run_frame()
 	if (taken) {
 		taken = false;
 		posted = true;
+		sent = false;
 		drawing->post([this, us] {
 			const clock::time_point began = clock::now();
 			renderer->draw_frame();
-			const uint64_t took = us(clock::now() - began);
+			const clock::time_point drawn = clock::now();
+			sent = vk_send_frame();
+			const uint64_t took = us(drawn - began), sending = us(clock::now() - drawn);
 			times.draw += took;
 			if (took > times.draw_worst)
 				times.draw_worst = took;
+			times.send += sending;
+			if (sending > times.send_worst)
+				times.send_worst = sending;
 		});
 	}
 	renderer->begin_frame();
@@ -676,7 +689,7 @@ void HikaruBoard::run_frame()
 	finish();
 	const uint64_t ran_us = us(ran - began), waited_us = us(clock::now() - ran);
 	/* Its picture to the host, then this frame taken (the drawing thread at rest) */
-	handed = drawn && vk_hand_over();
+	handed = drawn && sent && vk_set_image();
 	if (drawn)
 		renderer->frame_shown();
 	renderer->take_frame(board->frame(), odin::Renderer::WIDTH, odin::Renderer::HEIGHT);
@@ -687,6 +700,15 @@ void HikaruBoard::run_frame()
 	times.board_worst = std::max(times.board_worst, ran_us);
 	times.wait += waited_us;
 	times.wait_worst = std::max(times.wait_worst, waited_us);
+	/* The whole retro_run before this one, and what of it was not the board's */
+	if (retro_run_us) {
+		times.run += retro_run_us;
+		times.run_worst = std::max(times.run_worst, retro_run_us);
+		const uint64_t rest = retro_run_us > last_board_us ? retro_run_us - last_board_us : 0;
+		times.rest += rest;
+		times.rest_worst = std::max(times.rest_worst, rest);
+	}
+	last_board_us = ran_us;
 	if (times.frames == 240)
 		tell_times();
 }
@@ -696,26 +718,36 @@ void HikaruBoard::run_frame()
 void HikaruBoard::tell_times()
 {
 	const double n = times.frames;
+	const auto ms = [n](uint64_t total_us) { return static_cast<double>(total_us) / 1000.0 / n; };
+	const auto worst = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
 	uint64_t parts[5];
 	board->stats_ns(parts);
-	double ms[5];
-	for (unsigned i = 0; i < 5; i++) {
-		ms[i] = static_cast<double>(parts[i] - times.parts_at[i]) / 1e6 / n;
-		times.parts_at[i] = parts[i];
+	char split[160] = "";
+	if (parts[0] != times.parts_at[0]) {
+		double part_ms[5];
+		for (unsigned i = 0; i < 5; i++) {
+			part_ms[i] = static_cast<double>(parts[i] - times.parts_at[i]) / 1e6 / n;
+			times.parts_at[i] = parts[i];
+		}
+		std::snprintf(split, sizeof(split), " (master SH-4 %.1f, slave %.1f, chips %.1f, MIE %.1f, sound %.1f)",
+		              part_ms[0], part_ms[1], part_ms[2], part_ms[3], part_ms[4]);
 	}
 	const unsigned compiled = renderer ? renderer->programs_compiled() : 0;
 	say(RETRO_LOG_INFO,
-	    "frames: board %.1f ms (worst %.1f: master SH-4 %.1f, slave %.1f, chips %.1f, MIE %.1f, sound %.1f), "
-	    "drawing %.1f ms on its thread (worst %.1f), waited for it %.1f ms (worst %.1f), %u mesh programs compiled",
-	    static_cast<double>(times.board) / 1000.0 / n, static_cast<double>(times.board_worst) / 1000.0, ms[0], ms[1],
-	    ms[2], ms[3], ms[4], static_cast<double>(times.draw.load()) / 1000.0 / n,
-	    static_cast<double>(times.draw_worst.load()) / 1000.0, static_cast<double>(times.wait) / 1000.0 / n,
-	    static_cast<double>(times.wait_worst) / 1000.0, compiled - times.compiled);
+	    "frames: the core %.1f ms a frame (worst %.1f), the board %.1f (worst %.1f)%s, the rest %.1f (worst %.1f); "
+	    "on the drawing thread: drawing %.1f (worst %.1f), sending %.1f (worst %.1f), waited for %.1f (worst %.1f); "
+	    "%u mesh programs compiled",
+	    ms(times.run), worst(times.run_worst), ms(times.board), worst(times.board_worst), split, ms(times.rest),
+	    worst(times.rest_worst), ms(times.draw.load()), worst(times.draw_worst.load()), ms(times.send.load()),
+	    worst(times.send_worst.load()), ms(times.wait), worst(times.wait_worst), compiled - times.compiled);
 	times.compiled = compiled;
 	times.frames = 0;
 	times.board = times.board_worst = times.wait = times.wait_worst = 0;
+	times.run = times.run_worst = times.rest = times.rest_worst = 0;
 	times.draw = 0;
 	times.draw_worst = 0;
+	times.send = 0;
+	times.send_worst = 0;
 }
 
 /* The renderer on the host's card (null: none, the card is going); the mesh programs of the game made ready first,
@@ -820,6 +852,13 @@ void vk_context_destroy()
  * the image handed over */
 bool vk_hand_over()
 {
+	return vk_send_frame() && vk_set_image();
+}
+
+/* The commands of the frame sent, the window image made readable by the host's shaders first (on the drawing thread,
+ * inside retro_run: the queue is the host's outside it) */
+bool vk_send_frame()
+{
 	if (!vk_host || !vk_card)
 		return false;
 	odin::vk::Image &window = vk_card->window_image();
@@ -827,6 +866,17 @@ bool vk_hand_over()
 		return false;
 	vk_card->barrier(vk_card->commands(), window, odin::vk::SAMPLED);
 	vk_card->end_frame({});
+	return true;
+}
+
+/* The window image to the host (set_image), once its commands are sent */
+bool vk_set_image()
+{
+	if (!vk_host || !vk_card)
+		return false;
+	odin::vk::Image &window = vk_card->window_image();
+	if (!window.image)
+		return false;
 	retro_vulkan_image image{};
 	image.image_view = window.view;
 	image.image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1339,9 +1389,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
 	if (r->game.machine == "hikaru") {
-		/* The host time of each part of the board, for the log's frame lines (HikaruBoard::tell_times); an
-		 * odin-env.txt line may turn it off */
-		setenv("ODIN_STATS", "1", 0);
+		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines
+		 * (HikaruBoard::tell_times). Off by default: it reads the clock several times a slice, ~3 ms a frame. */
 		std::unique_ptr<Hikaru> hikaru = Hikaru::make(r->game, false);
 		if (!hikaru) {
 			say(RETRO_LOG_ERROR, "%s: the Hikaru board couldn't be built from its files", name.c_str());
@@ -1371,6 +1420,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	}
 	r->state_path = (saves.empty() ? folder_of(info->path) : saves) + "/" + name + ".odin-state.tmp";
 	frames_run = 0;
+	retro_run_us = 0;
 	running = std::move(r);
 	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
 	return true;
@@ -1406,6 +1456,7 @@ RETRO_API void retro_run(void)
 		return;
 	Running &r = *running;
 
+	const auto began = std::chrono::steady_clock::now();
 	frames_run++;
 	read_controls(r);
 	r.board->run_frame();
@@ -1417,6 +1468,8 @@ RETRO_API void retro_run(void)
 	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
 	if (audio_batch_cb && sound.size() >= 2)
 		audio_batch_cb(sound.data(), sound.size() / 2);
+	retro_run_us = static_cast<uint64_t>(
+		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count());
 }
 
 /* A picture drawn on the CPU to the host */
