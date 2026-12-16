@@ -242,7 +242,7 @@ bool vk_hand_over();
 bool vk_send_frame();
 bool vk_set_image();
 /* The time of the last retro_run, for the Hikaru's log lines */
-uint64_t retro_run_us;
+uint64_t retro_run_us, retro_controls_us, retro_out_us;
 
 struct HikaruBoard final : Board {
 	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
@@ -304,7 +304,7 @@ struct HikaruBoard final : Board {
 	struct Times {
 		unsigned frames = 0, compiled = 0;
 		uint64_t board = 0, board_worst = 0, wait = 0, wait_worst = 0, parts[5] = {}, parts_at[5] = {};
-		uint64_t run = 0, run_worst = 0, rest = 0, rest_worst = 0;
+		uint64_t run = 0, run_worst = 0, rest = 0, rest_worst = 0, begin = 0, hand = 0, take = 0, unshown = 0;
 		std::atomic<uint64_t> draw{ 0 }, draw_worst{ 0 }, send{ 0 }, send_worst{ 0 };
 	} times;
 	uint64_t last_board_us = 0;
@@ -662,7 +662,9 @@ void HikaruBoard::run_frame()
 	const auto us = [](clock::duration d) {
 		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
 	};
-	/* The frame taken last is drawn while the board runs this one */
+	/* The frame taken last is drawn while the board runs this one. Whether it was is kept now: a texture write
+	 * in the board's frame waits for the drawing (finish), which clears `posted` (dev29's black frames). */
+	const bool drawn = taken;
 	if (taken) {
 		taken = false;
 		posted = true;
@@ -681,19 +683,26 @@ void HikaruBoard::run_frame()
 				times.send_worst = sending;
 		});
 	}
+	const clock::time_point begin_at = clock::now();
 	renderer->begin_frame();
 	const clock::time_point began = clock::now();
 	board->run_frame();
 	const clock::time_point ran = clock::now();
-	const bool drawn = posted;
 	finish();
 	const uint64_t ran_us = us(ran - began), waited_us = us(clock::now() - ran);
 	/* Its picture to the host, then this frame taken (the drawing thread at rest) */
+	const clock::time_point hand_at = clock::now();
 	handed = drawn && sent && vk_set_image();
 	if (drawn)
 		renderer->frame_shown();
+	const clock::time_point take_at = clock::now();
 	renderer->take_frame(board->frame(), odin::Renderer::WIDTH, odin::Renderer::HEIGHT);
 	taken = true;
+	times.begin += us(began - begin_at);
+	times.hand += us(take_at - hand_at);
+	times.take += us(clock::now() - take_at);
+	if (!handed)
+		times.unshown++;
 
 	times.frames++;
 	times.board += ran_us;
@@ -735,11 +744,16 @@ void HikaruBoard::tell_times()
 	const unsigned compiled = renderer ? renderer->programs_compiled() : 0;
 	say(RETRO_LOG_INFO,
 	    "frames: the core %.1f ms a frame (worst %.1f), the board %.1f (worst %.1f)%s, the rest %.1f (worst %.1f); "
+	    "of it: list %.1f, hand over %.1f, take %.1f, controls %.1f, picture and sound to the host %.1f; "
 	    "on the drawing thread: drawing %.1f (worst %.1f), sending %.1f (worst %.1f), waited for %.1f (worst %.1f); "
-	    "%u mesh programs compiled",
+	    "%u mesh programs compiled, %llu frames with no new picture",
 	    ms(times.run), worst(times.run_worst), ms(times.board), worst(times.board_worst), split, ms(times.rest),
-	    worst(times.rest_worst), ms(times.draw.load()), worst(times.draw_worst.load()), ms(times.send.load()),
-	    worst(times.send_worst.load()), ms(times.wait), worst(times.wait_worst), compiled - times.compiled);
+	    worst(times.rest_worst), ms(times.begin), ms(times.hand), ms(times.take), ms(retro_controls_us),
+	    ms(retro_out_us), ms(times.draw.load()), worst(times.draw_worst.load()), ms(times.send.load()),
+	    worst(times.send_worst.load()), ms(times.wait), worst(times.wait_worst), compiled - times.compiled,
+	    static_cast<unsigned long long>(times.unshown));
+	retro_controls_us = retro_out_us = 0;
+	times.begin = times.hand = times.take = times.unshown = 0;
 	times.compiled = compiled;
 	times.frames = 0;
 	times.board = times.board_worst = times.wait = times.wait_worst = 0;
@@ -1456,20 +1470,29 @@ RETRO_API void retro_run(void)
 		return;
 	Running &r = *running;
 
-	const auto began = std::chrono::steady_clock::now();
+	using clock = std::chrono::steady_clock;
+	const auto us = [](clock::duration d) {
+		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
+	};
+	const auto began = clock::now();
 	frames_run++;
 	read_controls(r);
+	retro_controls_us += us(clock::now() - began);
 	r.board->run_frame();
+	const auto out_at = clock::now();
 	if (r.board->drew() && r.board->handed_over())
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0);
+	else if (r.board->drew())
+		video_cb(nullptr, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0); /* no new picture: the last one again */
 	else
 		send_picture(r);
 
 	const std::vector<int16_t> &sound = r.board->sound(); /* left, right */
 	if (audio_batch_cb && sound.size() >= 2)
 		audio_batch_cb(sound.data(), sound.size() / 2);
-	retro_run_us = static_cast<uint64_t>(
-		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count());
+	const auto ended = clock::now();
+	retro_out_us += us(ended - out_at);
+	retro_run_us = us(ended - began);
 }
 
 /* A picture drawn on the CPU to the host */
