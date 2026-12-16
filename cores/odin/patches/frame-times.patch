@@ -1,0 +1,28 @@
+--- a/src/odin/host/renderer/hikaru/renderer.hpp	2026-12-16 20:21:54.111606134 +0000
++++ b/src/odin/host/renderer/hikaru/renderer.hpp	2026-12-16 20:21:54.509029099 +0000
+@@ -175,6 +175,8 @@
+ 	/* The window has taken the picture of the frame: the times of its
+ 	 * drawing end there. */
+ 	void frame_shown() { m_times.end(); }
++	/* OdinStation: the mesh programs compiled so far, not read back (its log) */
++	unsigned programs_compiled() const { return m_card->programs_compiled(); }
+ 	/* The drawing of the frame taken last writes a log. */
+ 	bool frame_is_logged() const { return logging(); }
+ 	/* The picture of the last frame in the window again, as it was shown
+--- a/src/odin/machine/boards/hikaru/hikaru.hpp	2026-12-16 20:21:54.103060716 +0000
++++ b/src/odin/machine/boards/hikaru/hikaru.hpp	2026-12-16 20:21:54.509181535 +0000
+@@ -74,6 +74,14 @@
+ 	using Screen = HikaruScreen;
+ 	using Panel = HikaruPanel;
+ 
++	/* OdinStation: the host time of each part so far, in ns (ODIN_STATS):
++	 * master SH-4, slave SH-4, graphics chips, MIE, sound boards */
++	void stats_ns(uint64_t out[5]) const
++	{
++		for (unsigned i = 0; i < NUM_PARTS; i++)
++			out[i] = m_stats_ns[i];
++	}
++
+ 	/* The board of a game, or nothing, with the reason on stderr, if the
+ 	 * game cannot run on it. The game outlives the board. */
+ 	static std::unique_ptr<Hikaru> make(const Game &game, bool verbose, const NetLinkSettings &link = {});

@@ -19,6 +19,7 @@
  */
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <array>
 #include <cstdarg>
 #include <cstdio>
@@ -57,6 +58,7 @@
 #include "odin/host/gfx/vk_common.hpp"
 #include "odin/host/renderer/hikaru/drawing.hpp"
 #include "odin/host/renderer/hikaru/renderer.hpp"
+#include "odin/machine/core/worker.hpp"
 
 namespace odin {
 std::vector<uint8_t> &state_memory(); /* machine/core/state_file.cpp, as cores/odin/patches/state-in-memory.patch has it */
@@ -115,6 +117,9 @@ struct Board {
 	virtual bool draws_on_gpu() const { return false; }
 	virtual void attach_renderer(odin::HostGraphics *) {}
 	virtual bool drew() const { return false; } /* the last frame went to the card's window image */
+	/* The picture of the frame is handed to the host (vk_hand_over), the board's own way: the Hikaru hands its
+	 * picture over in run_frame */
+	virtual bool handed_over();
 	unsigned width = 0, height = 0;
 	double fps = 60, sample_rate = 44100;
 	/* The cabinet's own pins: the coin, SERVICE and TEST */
@@ -233,6 +238,8 @@ std::string assets_folder, saves_folder; /* the core's assets (the game list, Od
 /* SEGA Hikaru (main.cpp's play loop, without its Display): the board's CPUs, sound and JVS cabinet run, but its
  * 3D and 2D are drawn by Odin's renderer, which isn't in the core yet: the picture stays black. Its controls come
  * through the panel the board reads (HikaruPad), not through switches and ADC channels. */
+bool vk_hand_over();
+
 struct HikaruBoard final : Board {
 	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
 	void reset() override { board->reset(); }
@@ -244,8 +251,12 @@ struct HikaruBoard final : Board {
 	bool draws_on_gpu() const override { return true; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
 	bool drew() const override { return renderer != nullptr; }
-	/* What the board tells its screen, for Odin's renderer (Odin's Display) */
+	bool handed_over() override { return handed; }
+	~HikaruBoard() override { finish(); }
+	/* What the board tells its screen, for Odin's renderer (Odin's Display): the texture RAM and the memories are
+	 * written only once the frame being drawn is (finish) */
 	struct Screen final : odin::HikaruScreen {
+		HikaruBoard *owner = nullptr;
 		odin::Renderer *renderer = nullptr;
 		void list_launched() override
 		{
@@ -254,12 +265,16 @@ struct HikaruBoard final : Board {
 		}
 		void before_texture_write(unsigned bank, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override
 		{
+			owner->finish();
 			if (renderer)
 				renderer->invalidate_textures(bank, x, y, w, h);
 		}
-		void before_memory_changes() override {}
+		void before_memory_changes() override { owner->finish(); }
 		void memory_changed() override
 		{
+			owner->finish();
+			/* A state or a reset: the frame taken last is not to be drawn over what came back */
+			owner->taken = false;
 			if (renderer)
 				renderer->invalidate_textures(-1);
 		}
@@ -267,6 +282,26 @@ struct HikaruBoard final : Board {
 		bool load_pictures(odin::StateFile &state) override;
 	} screen;
 	std::unique_ptr<odin::Renderer> renderer;
+	/* As Odin's Display: a frame is drawn on this thread while the board runs the next one; the picture reaches the
+	 * host a frame later. The drawing runs only inside retro_run, the queue being the host's outside it. */
+	std::unique_ptr<odin::Worker> drawing;
+	bool posted = false; /* a drawing given to the thread and not waited for */
+	bool taken = false;  /* a frame taken from the board (take_frame), to be drawn */
+	bool handed = false; /* this run's picture handed to the host */
+	void finish()
+	{
+		if (posted) {
+			drawing->wait();
+			posted = false;
+		}
+	}
+	/* For the log, every 240 frames: the board's time, the drawing's, the wait for it, and the parts of the board */
+	struct Times {
+		unsigned frames = 0, compiled = 0;
+		uint64_t board = 0, board_worst = 0, wait = 0, wait_worst = 0, parts[5] = {}, parts_at[5] = {};
+		std::atomic<uint64_t> draw{ 0 }, draw_worst{ 0 };
+	} times;
+	void tell_times();
 	const std::vector<int16_t> &sound() const override { return board->sound(false); }
 	bool save_state(const std::string &path) override { return board->save_state(path); }
 	bool load_state(const std::string &path) override { return board->load_state(path); }
@@ -591,6 +626,7 @@ HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const s
 {
 	pad.controls = game.controls;
 	board->set_panel(&pad);
+	screen.owner = this;
 	board->set_screen(&screen);
 	if (!saves.empty())
 		board->keep_in(odin::SaveFolder(saves + "/" + game.name));
@@ -615,11 +651,71 @@ void HikaruBoard::run_frame()
 		gpu.end_open_mesh();
 		return;
 	}
+	using clock = std::chrono::steady_clock;
+	const auto us = [](clock::duration d) {
+		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
+	};
+	/* The frame taken last is drawn while the board runs this one */
+	if (taken) {
+		taken = false;
+		posted = true;
+		drawing->post([this, us] {
+			const clock::time_point began = clock::now();
+			renderer->draw_frame();
+			const uint64_t took = us(clock::now() - began);
+			times.draw += took;
+			if (took > times.draw_worst)
+				times.draw_worst = took;
+		});
+	}
 	renderer->begin_frame();
+	const clock::time_point began = clock::now();
 	board->run_frame();
+	const clock::time_point ran = clock::now();
+	const bool drawn = posted;
+	finish();
+	const uint64_t ran_us = us(ran - began), waited_us = us(clock::now() - ran);
+	/* Its picture to the host, then this frame taken (the drawing thread at rest) */
+	handed = drawn && vk_hand_over();
+	if (drawn)
+		renderer->frame_shown();
 	renderer->take_frame(board->frame(), odin::Renderer::WIDTH, odin::Renderer::HEIGHT);
-	renderer->draw_frame();
-	renderer->frame_shown();
+	taken = true;
+
+	times.frames++;
+	times.board += ran_us;
+	times.board_worst = std::max(times.board_worst, ran_us);
+	times.wait += waited_us;
+	times.wait_worst = std::max(times.wait_worst, waited_us);
+	if (times.frames == 240)
+		tell_times();
+}
+
+/* A line in the log for the last 240 frames: where the time of a frame went, and the mesh programs compiled while
+ * the game ran (each a stall of the drawing) */
+void HikaruBoard::tell_times()
+{
+	const double n = times.frames;
+	uint64_t parts[5];
+	board->stats_ns(parts);
+	double ms[5];
+	for (unsigned i = 0; i < 5; i++) {
+		ms[i] = static_cast<double>(parts[i] - times.parts_at[i]) / 1e6 / n;
+		times.parts_at[i] = parts[i];
+	}
+	const unsigned compiled = renderer ? renderer->programs_compiled() : 0;
+	say(RETRO_LOG_INFO,
+	    "frames: board %.1f ms (worst %.1f: master SH-4 %.1f, slave %.1f, chips %.1f, MIE %.1f, sound %.1f), "
+	    "drawing %.1f ms on its thread (worst %.1f), waited for it %.1f ms (worst %.1f), %u mesh programs compiled",
+	    static_cast<double>(times.board) / 1000.0 / n, static_cast<double>(times.board_worst) / 1000.0, ms[0], ms[1],
+	    ms[2], ms[3], ms[4], static_cast<double>(times.draw.load()) / 1000.0 / n,
+	    static_cast<double>(times.draw_worst.load()) / 1000.0, static_cast<double>(times.wait) / 1000.0 / n,
+	    static_cast<double>(times.wait_worst) / 1000.0, compiled - times.compiled);
+	times.compiled = compiled;
+	times.frames = 0;
+	times.board = times.board_worst = times.wait = times.wait_worst = 0;
+	times.draw = 0;
+	times.draw_worst = 0;
 }
 
 /* The renderer on the host's card (null: none, the card is going); the mesh programs of the game made ready first,
@@ -627,10 +723,14 @@ void HikaruBoard::run_frame()
  * with each */
 void HikaruBoard::attach_renderer(odin::HostGraphics *graphics)
 {
+	finish();
+	taken = handed = false;
 	screen.renderer = nullptr;
 	renderer.reset();
 	if (!graphics)
 		return;
+	if (!drawing)
+		drawing = std::make_unique<odin::Worker>();
 	odin::Renderer::Memory memory;
 	memory.fb = board->framebuffer_ram();
 	memory.fb_writes = &board->framebuffer_writes();
@@ -656,6 +756,7 @@ void HikaruBoard::attach_renderer(odin::HostGraphics *graphics)
 	unsigned total = 0;
 	renderer->prepare_programs([&](unsigned done, unsigned all) { total = all; (void)done; });
 	say(RETRO_LOG_INFO, "the Hikaru renderer is on the GPU (%u mesh programs made ready)", total);
+	times.compiled = renderer->programs_compiled();
 }
 
 /* The pictures the renderer keeps, one item each, then its four counters (Odin's Display::save_pictures); black
@@ -664,6 +765,7 @@ bool HikaruBoard::Screen::save_pictures(odin::StateFile &state)
 {
 	std::vector<uint8_t> pictures(odin::Renderer::PICTURES * odin::Renderer::PICTURE_SIZE);
 	odin::Renderer::Counters counters = {};
+	owner->finish();
 	if (renderer)
 		renderer->save(pictures, counters);
 	for (unsigned i = 0; i < odin::Renderer::PICTURES; i++)
@@ -683,6 +785,8 @@ bool HikaruBoard::Screen::load_pictures(odin::StateFile &state)
 	if (!state.get(counters.num_lists) || !state.get(counters.shown) || !state.get(counters.next) ||
 	    !state.get(counters.launched))
 		return false;
+	owner->finish();
+	owner->taken = false;
 	if (renderer)
 		renderer->load(pictures, counters);
 	return true;
@@ -734,6 +838,8 @@ bool vk_hand_over()
 	vk_host->set_image(vk_host->handle, &image, 0, nullptr, vk_card->queue_family());
 	return true;
 }
+
+bool Board::handed_over() { return vk_hand_over(); }
 
 /* Gaelco's PowerVR board (Odin's atvtrack_play.cpp): ATV Track, Gaelco Football (REF. 020419), Smashing Drive
  * (REF. 010131). Two SH-4s through Odin's code generation; the Neon 250's scenes drawn by Odin's Vulkan drawing
@@ -1233,6 +1339,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
 	if (r->game.machine == "hikaru") {
+		/* The host time of each part of the board, for the log's frame lines (HikaruBoard::tell_times); an
+		 * odin-env.txt line may turn it off */
+		setenv("ODIN_STATS", "1", 0);
 		std::unique_ptr<Hikaru> hikaru = Hikaru::make(r->game, false);
 		if (!hikaru) {
 			say(RETRO_LOG_ERROR, "%s: the Hikaru board couldn't be built from its files", name.c_str());
@@ -1300,7 +1409,7 @@ RETRO_API void retro_run(void)
 	frames_run++;
 	read_controls(r);
 	r.board->run_frame();
-	if (r.board->drew() && vk_hand_over())
+	if (r.board->drew() && r.board->handed_over())
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0);
 	else
 		send_picture(r);
