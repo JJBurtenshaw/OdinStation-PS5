@@ -57,6 +57,9 @@
 #else
 #define STATION_SUPERMODEL_SHELF 0
 #endif
+#ifndef STATION_SPLASH_LINE
+#define STATION_SPLASH_LINE "Sega Model 1, Model 2, Model 3 and System 32" /* under the name as the app opens */
+#endif
 #define FLOW_SHIFT 100.0f /* the cover row of the default layout sits lower, centred with its title and tags */
 #define COVER_H 500.0f
 /* YmirStation: the shelf's cases are as wide as each other, a tall one (a North American Saturn game's) about 1.75 times
@@ -4302,7 +4305,7 @@ void shelf_screen(uint32_t pressed)
                 const float top = plat_height() * 0.5f - h * 0.5f - 40.0f + 12.0f * rise;
                 plat_draw_texture(logo, CENTER_X - w * 0.5f, top, w, h, argb_alpha(0xffffffffu, a), true);
                 text_draw(CENTER_X, top + h + 28, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_CENTER,
-                          tr("Sega Model 1, Model 2, Model 3 and System 32"));
+                          tr(STATION_SPLASH_LINE));
             }
             else
             {
@@ -4310,7 +4313,7 @@ void shelf_screen(uint32_t pressed)
                 text_draw(CENTER_X, cy, 96, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_CENTER, SwanStationPS5_TITLE);
                 draw_rrect(CENTER_X - 90, cy + 128, 180, 6, 3, argb_alpha(TH_FOCUS, a));
                 text_draw(CENTER_X, cy + 156, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_CENTER,
-                          tr("Sega Model 1, Model 2, Model 3 and System 32"));
+                          tr(STATION_SPLASH_LINE));
             }
             splash -= fminf(app.dt, 0.05f); /* (a long first frame doesn't skip it) */
         }

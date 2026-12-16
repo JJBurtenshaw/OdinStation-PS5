@@ -18,6 +18,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cstdarg>
 #include <cstdio>
@@ -533,7 +534,17 @@ uint16_t channel(const GameControl &control)
 	}
 }
 
-/* The board's TEST button, as Supermodel-PS5's: D-pad up held a second presses it (once a hold, for a few frames).
+/* Player 1's own D-pad, as the frontend reads it before a stick or a mapping drives it (retro_odinstation_dpad): the
+ * TEST button's, so that a stick pushed up (a lever, a handlebar) never opens the test menu */
+static std::atomic<bool> dpad_up{ false }, dpad_down{ false };
+
+extern "C" void retro_odinstation_dpad(int up, int down)
+{
+	dpad_up = up != 0;
+	dpad_down = down != 0;
+}
+
+/* The board's TEST button, as Supermodel-PS5's: D-pad up held two seconds presses it (once a hold, for a few frames).
  * That turns on the test menu's controls too: D-pad down is SERVICE (the next item) until 20 s go by without D-pad up
  * or down. Called once a frame; `service` true when D-pad down presses SERVICE. */
 struct TestButton {
@@ -541,9 +552,9 @@ struct TestButton {
 	bool fired = false, controls = false;
 	bool frame(bool &service)
 	{
-		const bool up = pressed(0, RETRO_DEVICE_ID_JOYPAD_UP), down = pressed(0, RETRO_DEVICE_ID_JOYPAD_DOWN);
+		const bool up = dpad_up, down = dpad_down;
 		if (up) {
-			if (++up_frames >= 60 && !fired) {
+			if (++up_frames >= 120 && !fired) {
 				fired = true;
 				test_frames = 8;
 				if (!controls)
