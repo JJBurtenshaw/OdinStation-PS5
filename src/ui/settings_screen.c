@@ -40,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* ---------------------------------------------------------------- the rows */
 
@@ -1104,7 +1105,7 @@ static void host_rows(Tab *tab)
         EmbedSetting e;
         if (!embed_setting(i, &e) || strcmp(e.tab, tab->name))
             continue;
-        /* an Off/On choice is a toggle, as the shelf's own */
+        /* an Off/On choice is a toggle, as the shelf's own (any other on/off pair is drawn as one: row_is_switch) */
         const bool toggle = e.count == 2 && e.labels && !strcmp(e.labels[0], "Off") && !strcmp(e.labels[1], "On");
         const bool action = e.count == 1;
         const Row r = {e.group, e.name, e.help, action ? K_ACTION : toggle ? K_TOGGLE : K_CHOICE, APPLY_NOW,
@@ -1742,6 +1743,42 @@ static struct
 static bool clear_armed(const Row *r)
 {
     return CLEAR.row == r && plat_ticks_us() < CLEAR.until;
+}
+
+/* A choice's word as a switch reads it: 1 on ("On", "Yes", "Enabled", "True"), 0 off ("Off", "No", "Disabled",
+ * "False"), -1 neither; any case */
+static int on_off_word(const char *s)
+{
+    static const char *const ON[] = {"on", "yes", "enabled", "true"}, *const OFF[] = {"off", "no", "disabled", "false"};
+    for (size_t i = 0; s && i < sizeof(ON) / sizeof(ON[0]); ++i)
+    {
+        if (!strcasecmp(s, ON[i]))
+            return 1;
+        if (!strcasecmp(s, OFF[i]))
+            return 0;
+    }
+    return -1;
+}
+
+/* A row shown as a toggle switch: every on/off or yes/no setting, a toggle row or a choice of the two (the
+ * emulator's options list theirs as Enabled, Disabled) */
+static bool row_is_switch(const Row *r)
+{
+    if (r->kind == K_TOGGLE)
+        return true;
+    if (r->kind != K_CHOICE || r->count != 2 || !r->labels)
+        return false;
+    const int a = on_off_word(r->labels[0]), b = on_off_word(r->labels[1]);
+    return a >= 0 && b >= 0 && a != b;
+}
+
+/* Whether a switch row is on now */
+static bool row_switch_on(const Row *r)
+{
+    const int v = read_value(r);
+    if (r->kind == K_TOGGLE || !r->labels || v < 0 || v >= r->count)
+        return v != 0;
+    return on_off_word(r->labels[v]) == 1;
 }
 
 static const char *value_label(const Row *r, char *buf, size_t size)
@@ -2931,7 +2968,7 @@ static void draw_rows(void)
             text_draw(right - 20, ry + 25, 22, FONT_REGULAR, TH_TEXT_DIM, ALIGN_RIGHT, label);
             continue;
         }
-        switch (r->kind)
+        switch (row_is_switch(r) ? K_TOGGLE : r->kind) /* every on/off setting a switch */
         {
         case K_CHOICE:
             draw_choice(right, ry + 15, 46, 24, sel ? (theme.light ? TH_BG : TH_SWITCH_OFF) : TH_PILL,
@@ -2940,7 +2977,7 @@ static void draw_rows(void)
         case K_TOGGLE:
         {
             float *st = &S.switch_t[i < MAX_ROWS ? i : MAX_ROWS - 1];
-            anim_approach(st, (float)read_value(r), app.dt, TH_SNAP);
+            anim_approach(st, row_switch_on(r) ? 1.0f : 0.0f, app.dt, TH_SNAP);
             draw_switch(right - 40 * 2.1f, ry + 18, 40, *st);
             break;
         }
