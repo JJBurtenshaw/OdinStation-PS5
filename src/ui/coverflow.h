@@ -60,7 +60,7 @@ void shelf_draw_loading(float progress); /* a game loading: its picture and the 
 /* the arcade apps' loading screen (LindberghStation's) over what is drawn: heading over the game's name, a bar, a line
  * with a spinner (progress < 0: unknown), a warning and a hint (each NULL for none), faded by alpha */
 void shelf_draw_loading_screen(const char *heading, float progress, const char *line, const char *warning,
-                               const char *hint, float alpha);
+                               const char *hint, float alpha, bool moving); /* moving false: no spinner (a last frame) */
 #endif
 const char *shelf_sort_name(int sort);
 
