@@ -47,6 +47,7 @@ enum Item
     MI_GUIDE,
     MI_COIN, /* Supermodel's shelf (STATION_EMBEDDED): the arcade board's coin and test buttons */
     MI_TEST,
+    MI_TEST_MENU, /* Enable Test Menu, Off or On for the game (app_test_menu_on): the D-pad's Test and Service */
     MI_BUTTONS, /* Supermodel's shelf: the game's buttons, changed (buttons_page) */
     MI_SCREENS, /* Supermodel's shelf, a game on two screens (Multi 32): the left one alone, or both */
     MI_SHOT,    /* Supermodel's shelf: the game's picture kept, for the shelf, Details or a file (shot_page) */
@@ -126,6 +127,15 @@ void menu_open(void)
 
 static bool item_shown_now(int i);
 
+/* Enable Test Menu turned over (X, left or right on its row): kept for the game at once */
+static void test_menu_toggle(void)
+{
+    const bool on = !app_test_menu_on();
+    app_test_menu_set(on);
+    app_toast(on ? tr("Test menu on: {Up} is Test, {Down} is Service") : tr("Test menu off"));
+    sfx_play(SFX_CLICK);
+}
+
 static bool item_shown(int i)
 {
     const uint64_t t0 = plat_ticks_us();
@@ -139,6 +149,8 @@ static bool item_shown(int i)
 static bool item_shown_now(int i)
 {
     int unlocked, total;
+    if (i == MI_TEST_MENU) /* the apps that offer it (STATION_TEST_MENU) and Supermodel's shelf */
+        return app_test_menu_offered();
 #if defined(STATION_EMBEDDED)
     if (i == MI_DISC || i == MI_AUTO || i == MI_CHEATS || i == MI_ACHIEVEMENTS || i == MI_GUIDE)
         return false;
@@ -561,6 +573,8 @@ void menu_screen(uint32_t pressed)
         sfx_play(SFX_CLICK);
     }
 #endif
+    if (M.cursor == MI_TEST_MENU && app_test_menu_offered() && (left || right))
+        test_menu_toggle();
     int discs = host_disc_count();
     if (M.cursor == MI_DISC && discs > 1 && (left || right))
     {
@@ -697,6 +711,9 @@ void menu_screen(uint32_t pressed)
             sfx_play(SFX_SELECT);
             app_open_settings(SCREEN_MENU);
             return;
+        case MI_TEST_MENU:
+            test_menu_toggle();
+            return;
 #if defined(STATION_EMBEDDED)
         case MI_BUTTONS:
             sfx_play(SFX_SELECT);
@@ -824,6 +841,7 @@ void menu_screen(uint32_t pressed)
         {"Cheats", ICON_CODE},           {"Achievements", ICON_TROPHY},
         {"Manual", ICON_BOOKS},          {"Guide", ICON_FILE_TEXT},
         {"Insert coin", ICON_PLUS},      {"Test menu", ICON_CPU},
+        {"Enable Test Menu", ICON_CPU},
         {"Buttons", ICON_DEVICE_GAMEPAD_2},
         {"Screens", ICON_DEVICE_TV},
         {"Screenshot", ICON_PHOTO},
@@ -884,6 +902,12 @@ void menu_screen(uint32_t pressed)
             value[0] = '\0';
         }
 #endif
+        else if (i == MI_TEST_MENU)
+        {
+            str_copy(value, sizeof(value), app_test_menu_on() ? tr("On") : tr("Off"));
+            draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, value);
+            value[0] = '\0';
+        }
         else if (i == MI_DISC)
         {
             snprintf(value, sizeof(value), tr("%d of %d"), M.disc_choice + 1, discs);
