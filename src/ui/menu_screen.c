@@ -154,8 +154,8 @@ static bool item_shown_now(int i)
 #if defined(STATION_EMBEDDED)
     if (i == MI_DISC || i == MI_AUTO || i == MI_CHEATS || i == MI_ACHIEVEMENTS || i == MI_GUIDE)
         return false;
-    if (i == MI_COIN)
-        return true;
+    if (i == MI_COIN) /* no Insert coin: the touchpad puts a coin in */
+        return false;
     if (i == MI_SHOT)
         return embedded_host_active();
     if (i == MI_SCREENS)
