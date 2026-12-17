@@ -7,6 +7,7 @@
 #define STATION_PROFILE_H
 
 #define STATION_ODIN 1                               /* this system's own code: #if defined(STATION_ODIN) */
+#define STATION_TEST_MENU 1                          /* Enable Test Menu in the game menu: D-pad up TEST, down SERVICE */
 #define SwanStationPS5_NAME "OdinStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "OdinStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98649"          /* also in systems/odin/sce_sys/param.json */
