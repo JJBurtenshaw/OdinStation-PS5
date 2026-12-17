@@ -4,7 +4,7 @@
  *
  * The light gun: the DualSense's orientation (from its motion sensor) is
  * turned into a point on the picture, relative to where the controller was
- * pointing when the game started (R3 re-centres). Without the sensor, the
+ * pointing when the game started (R3 re-centres; L3 in OdinStation). Without the sensor, the
  * right stick moves the crosshair.
  */
 #include "controls.h"
@@ -431,7 +431,11 @@ static void update_gun(PadState *p, float dt)
 {
     uint32_t newly = p->buttons & ~C.prev;
     C.prev = p->buttons;
+#if defined(STATION_ODIN)
+    if (newly & BIT(BTN_L3)) /* OdinStation: L3 re-centres the crosshair (R3 is the game menu's, with L3) */
+#else
     if (newly & BIT(BTN_R3))
+#endif
         controls_recenter();
     float tx, ty;
     if (p->motion)

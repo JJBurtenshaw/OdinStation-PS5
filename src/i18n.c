@@ -1404,6 +1404,8 @@ static const Entry ENTRIES[] = {
       "ガンコン/ジャスティファイア対応ゲーム: コントローラーを画面に向けて狙います(モーションセンサー)。{R2}で撃つ、{L2}でリロード、{R3}で中央に戻す。自動にすると、ガン対応のすべてのゲームで有効になります。"}},
     {{"Light gun: point the controller at the screen, {R2} fires, {R3} re-centres", "Pistolet : pointez la manette vers l'écran, {R2} tire, {R3} recentre", "Pistola de luz: aponte o controle para a tela, {R2} dispara, {R3} volta a centrar", "Pistola de luz: apunta el control a la pantalla, {R2} dispara, {R3} recentra",
       "ガンコン: コントローラーを画面に向けて、{R2}で撃つ、{R3}で中央に戻す"}},
+    {{"Light gun: point the controller at the screen, {R2} fires, {L3} re-centres", "Pistolet : pointez la manette vers l'écran, {R2} tire, {L3} recentre", "Pistola de luz: aponte o controle para a tela, {R2} dispara, {L3} volta a centrar", "Pistola de luz: apunta el control a la pantalla, {R2} dispara, {L3} recentra",
+      "ガンコン: コントローラーを画面に向けて、{R2}で撃つ、{L3}で中央に戻す"}},
     {{"Guide", "Guide", "Guia", "Guía",
       "攻略テキスト"}},
     {{"Guides", "Guides", "Guias", "Guías",
