@@ -2801,6 +2801,83 @@ static void picker_draw(void)
                                   : "Images from " SwanStationPS5_DATA_ROOT "/covers/ and the game's folder. Named like the game, they are used without picking."));
 }
 
+#if defined(STATION_ARCADE_SHELF)
+/* The arcade Stations' loading screen, LindberghStation's (its src/lindbergh_ui.c, lbh_ui_loading), the same in every
+ * arcade app: what is happening, small, over the game's name; a bar across the middle of the screen; under it how far it
+ * is, with a small spinner left of that line that turns as long as the app draws. Over what is on the screen (the
+ * game's title screen as the launch left it), darkened to 60%. progress < 0: not known (a short piece going to and fro
+ * on the bar). line: after the percentage, or by itself when it isn't known (NULL: none); warning (amber) and hint
+ * (dim) under it (NULL: none). alpha fades it all in, as the launch's zoom does. */
+void shelf_draw_loading_screen(const char *heading, float progress, const char *line, const char *warning,
+                               const char *hint, float alpha)
+{
+    const float w = (float)plat_width(), h = (float)plat_height();
+    const uint32_t now = SDL_GetTicks();
+    draw_rect(0, 0, w, h, argb_alpha(0xff000000u, 0.6f * alpha));
+    const int game = selected_game();
+    const float bw = w * 0.5f, bx = (w - bw) * 0.5f, by = h * 0.5f, bh = 14.0f;
+    if (heading && heading[0])
+        text_draw(w * 0.5f, by - 150, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, alpha), ALIGN_CENTER, heading);
+    if (game >= 0)
+        text_draw_fit(w * 0.5f, by - 100, 40, FONT_BOLD, argb_alpha(0xffffffffu, alpha), ALIGN_CENTER, w * 0.8f,
+                      shelf_game_title(&app.library.games[game]));
+    draw_rrect(bx, by, bw, bh, bh * 0.5f, argb_alpha(0xff3a3f4au, alpha));
+    char text[400];
+    if (progress >= 0.0f)
+    {
+        const float f = fminf(progress, 1.0f);
+        if (f > 0.0f)
+            draw_rrect(bx, by, fmaxf(bw * f, bh), bh, bh * 0.5f, argb_alpha(theme.focus, alpha));
+        if (line && line[0])
+            snprintf(text, sizeof(text), "%d%%  \xc2\xb7  %s", (int)(f * 100.0f + 0.5f), line);
+        else
+            snprintf(text, sizeof(text), "%d%%", (int)(f * 100.0f + 0.5f));
+    }
+    else
+    {
+        /* not known: a short piece going to and fro */
+        const float seg = bw * 0.2f, x = bx + (bw - seg) * (0.5f + 0.5f * sinf((float)(now % 600000u) / 1000.0f * 2.5f));
+        draw_rrect(x, by, seg, bh, bh * 0.5f, argb_alpha(theme.focus, alpha));
+        str_copy(text, sizeof(text), line ? line : "");
+    }
+    text_draw(w * 0.5f, by + 40, 26, FONT_REGULAR, argb_alpha(0xffd0d4dcu, alpha), ALIGN_CENTER, text);
+    /* the spinner: eight dots round a ring, the brightest going round, ten steps a second */
+    const float cx = w * 0.5f - text_width(26, FONT_REGULAR, text) * 0.5f - 30.0f, cy = by + 40 + 15, r = 10.0f;
+    const int dots = 8, lead = (int)(now / 100u) % dots;
+    for (int i = 0; i < dots; ++i)
+    {
+        const float a = 6.2831853f * (float)i / dots;
+        const int age = (lead - i + dots) % dots;
+        draw_rrect(cx + r * sinf(a) - 2.5f, cy - r * cosf(a) - 2.5f, 5, 5, 2.5f,
+                   argb_alpha(0xffd0d4dcu, alpha * (1.0f - age * 28.0f / 255.0f)));
+    }
+    if (warning && warning[0])
+        text_draw(w * 0.5f, by + 84, 26, FONT_REGULAR, argb_alpha(0xffffc060u, alpha), ALIGN_CENTER, warning);
+    if (hint && hint[0])
+        text_draw(w * 0.5f, by + 128, 24, FONT_REGULAR, argb_alpha(0xff9098a8u, alpha), ALIGN_CENTER, hint);
+}
+
+/* The game's title screen as the launch left it, on black; and with the loading screen over it, while a game's ROMs
+ * load (host_load, on a thread of its own: NaomiStation) */
+void shelf_draw_launch_backdrop(void)
+{
+    const int game = selected_game();
+    draw_rect(0, 0, plat_width(), plat_height(), 0xff000000u);
+    if (game >= 0)
+    {
+        poster_grow_next = 1.0f + POSTER_SELECTED_GROW;
+        draw_case(shelf_cover(game), &app.library.games[game], CENTER_X, flow_y(), COVER_H * 1.06f * (1.0f + ZOOM_GROW),
+                  0.0f, 0.0f, 0xffffffffu, false);
+    }
+}
+
+void shelf_draw_loading(float progress)
+{
+    shelf_draw_launch_backdrop();
+    shelf_draw_loading_screen(tr("Loading"), progress, NULL, NULL, NULL, 1.0f);
+}
+#endif
+
 /* ---------------------------------------------------------------- grid layout */
 
 #define GRID_COLS 5
@@ -4242,7 +4319,8 @@ void shelf_screen(uint32_t pressed)
     }
 #if defined(STATION_ARCADE_SHELF)
     /* a game starting: everything but its title screen fades to black as the picture comes forward; it stays there
-     * while the game loads (and under the NFS copy's bar), "Loading..." under it */
+     * while the game loads, with the arcade apps' loading screen over it (shelf_draw_loading_screen: the NFS copy draws
+     * its own, with its progress) */
     if (game >= 0 && (S.launch_t > 0.0f || start_black || app_game_loading()))
     {
         float e = S.launch_t > 0.0f ? fminf(S.launch_t / ZOOM_TIME, 1.0f) : 1.0f;
@@ -4253,8 +4331,7 @@ void shelf_screen(uint32_t pressed)
         draw_case(shelf_cover(game), &app.library.games[game], CENTER_X, flow_y(), COVER_H * 1.06f * (1.0f + ZOOM_GROW * e),
                   0.0f, 0.0f, 0xffffffffu, false);
         if (!app_game_loading())
-            text_draw(CENTER_X, plat_height() * 0.5f + POSTER_DROP + 300.0f, 30, FONT_REGULAR,
-                      argb_alpha(TH_TEXT_DIM, e), ALIGN_CENTER, tr("Loading..."));
+            shelf_draw_loading_screen(tr("Loading"), -1.0f, tr("Starting the game"), NULL, NULL, e);
     }
     else
 #endif
