@@ -128,7 +128,12 @@ struct Board {
 
 /* Odin's gaelco3d_play.cpp: Radikal Bikers, Speed Up, Surf Planet, Football Power. Its picture is drawn on the CPU */
 struct Gaelco3dBoard final : Board {
-	explicit Gaelco3dBoard(const Game &game);
+	Gaelco3dBoard(const Game &game, const std::string &saves);
+	~Gaelco3dBoard() override
+	{
+		if (!kept.empty())
+			board->save_kept(kept);
+	}
 	void reset() override { board->reset(); }
 	void run_frame() override { board->run_frame(); }
 	const std::vector<uint32_t> &picture() const override { return board->picture(); }
@@ -138,12 +143,18 @@ struct Gaelco3dBoard final : Board {
 	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog(analog); }
 	std::unique_ptr<Gaelco3d> board;
+	std::string kept; /* the game's EEPROM (its settings, records), as Odin keeps it: <saves>/<set>/kept.bin */
 };
 
 /* Odin's rollext_play.cpp: Rolling Extreme. Its D3PLUS-4 is drawn on the CPU; its TMS320C82 runs through Odin's code
  * generation. Its sound goes through the board's analog stages (DacStage), as Odin plays it */
 struct RollextBoard final : Board {
-	explicit RollextBoard(const Game &game);
+	RollextBoard(const Game &game, const std::string &saves);
+	~RollextBoard() override
+	{
+		if (!kept.empty())
+			board->save_kept(kept);
+	}
 	void reset() override { board->reset(); }
 	void run_frame() override;
 	const std::vector<uint32_t> &picture() const override { return board->picture(); }
@@ -153,6 +164,7 @@ struct RollextBoard final : Board {
 	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog({ analog[0], analog[1] }); }
 	std::unique_ptr<Rollext> board;
+	std::string kept; /* the game's EEPROM (its settings), as Odin keeps it: <saves>/<set>/kept.bin */
 	/* left and right through the board's front stages (rollext_play.cpp: 3.3 k, 56 k... about 8 kHz), into the
 	 * amplifiers' coupling */
 	static constexpr odin::DacStage::Parts FRONT{ 3300, 1e-9, 56e3, 330e-12, 56e3, 680e-12, 56e3, 100e-12 };
@@ -372,9 +384,22 @@ Gaelco3d::Roms gaelco3d_roms(const Game &game)
 	return roms;
 }
 
-Gaelco3dBoard::Gaelco3dBoard(const Game &game) : board(std::make_unique<Gaelco3d>(gaelco3d_roms(game)))
+/* where a board keeps its EEPROM between runs, as Odin's play programs do: <saves>/<set>/kept.bin ("" without saves) */
+static std::string kept_path(const Game &game, const std::string &saves)
+{
+	if (saves.empty())
+		return {};
+	std::error_code error;
+	std::filesystem::create_directories(saves + "/" + game.name, error);
+	return saves + "/" + game.name + "/kept.bin";
+}
+
+Gaelco3dBoard::Gaelco3dBoard(const Game &game, const std::string &saves)
+	: board(std::make_unique<Gaelco3d>(gaelco3d_roms(game))), kept(kept_path(game, saves))
 {
 	board->set_name(game.name);
+	if (!kept.empty())
+		board->load_kept(kept);
 	board->reset();
 	board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x */
 	board->set_one_picture(true);
@@ -404,9 +429,12 @@ Rollext::Roms rollext_roms(const Game &game)
 	return roms;
 }
 
-RollextBoard::RollextBoard(const Game &game) : board(std::make_unique<Rollext>(rollext_roms(game)))
+RollextBoard::RollextBoard(const Game &game, const std::string &saves)
+	: board(std::make_unique<Rollext>(rollext_roms(game))), kept(kept_path(game, saves))
 {
 	board->set_name(game.name);
+	if (!kept.empty())
+		board->load_kept(kept);
 	/* the cabinet's mode in its EEPROM (Odin's play_rollext): the standard (upright) cabinet's value, put back only
 	 * where another cabinet's was left */
 	for (const Game::Cabinet &model : game.cabinets)
@@ -1405,9 +1433,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	} else if (powervr)
 		r->board = std::make_unique<PmxBoard>(r->game, saves);
 	else if (odin::rollext_machine(r->game.machine))
-		r->board = std::make_unique<RollextBoard>(r->game);
+		r->board = std::make_unique<RollextBoard>(r->game, saves);
 	else
-		r->board = std::make_unique<Gaelco3dBoard>(r->game);
+		r->board = std::make_unique<Gaelco3dBoard>(r->game, saves);
 	r->frame.assign(size_t{ r->board->width } * r->board->height, 0);
 	/* A board drawn on the GPU asks the host for Vulkan; refused, it runs with a black picture */
 	hw_asked = false;

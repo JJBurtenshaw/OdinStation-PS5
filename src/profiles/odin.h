@@ -25,6 +25,8 @@
 #define STATION_ROM_EXTENSIONS "zip"   /* MAME sets (gaelco3d: radikalb, speedup, surfplnt, footbpow...), as Odin opens them */
 #define STATION_NAME_REGIONS 1         /* no serials: a game's region comes from its file name, "(USA)" or "(JP)" */
 #define STATION_SAV_SAVES 1            /* the Saves screen lists <saves>/<game>.sav (src/ui/sav_saves.inc) */
+#define STATION_NO_SAVES_SCREEN 1      /* ...but it isn't offered: the boards keep their EEPROM and NVRAM themselves, in
+                                        * <saves>/<set>/, not as save RAM the frontend could show */
 /* #define STATION_JEWEL_ONLY 1 */     /* every game in a CD jewel case, its cover stretched to fill it; without it (as
                                         * here), tall cases too (Settings > Library > Case size, as YmirStation's) */
 /* #define STATION_DVD_ONLY 1 */       /* every game in a DVD case (an Amaray keep case: PS2, GameCube, Wii...) */
