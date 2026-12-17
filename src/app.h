@@ -117,6 +117,12 @@ void app_stop_game(void);
 void app_game_config_path(char *out, size_t size, const Game *g);
 /* Saves SwanStationPS5.ini and, when it has them, the running game's own settings. */
 void app_save_settings(void);
+/* Enable Test Menu in the game menu (STATION_TEST_MENU, or a host that keeps it: Supermodel's shelf): whether the
+ * menu offers it, and whether it is on for the game being played (off at first, kept for each game). On, D-pad up
+ * presses the board's Test button and D-pad down its Service button, once a press; off, the D-pad does neither. */
+bool app_test_menu_offered(void);
+bool app_test_menu_on(void);
+void app_test_menu_set(bool on);
 void app_open_settings(enum Screen back_to);
 /* Settings from the shelf, with `game` (the one under the cursor) to choose "This game" for. */
 void app_open_shelf_settings(const Game *game);
