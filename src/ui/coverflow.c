@@ -62,8 +62,8 @@
 #endif
 #if defined(STATION_ARCADE_SHELF)
 #define FLOW_SHIFT 175.0f
-#define TITLE_SHIFT -115.0f /* the name and tags lower, just over the pictures */
-#define POSTER_DROP 130.0f  /* the title screens' middle this far under the screen's, into the room above the hints */
+#define TITLE_SHIFT -40.0f /* the name, tags and pictures one group, centred on the screen: the name 109 px over the pictures */
+#define POSTER_DROP 55.0f   /* (the pictures' middle this far under the screen's) */
 #define ZOOM_TIME 0.6f    /* a game starting: everything but its picture fades out as the picture comes forward */
 #define ZOOM_GROW 0.08f
 #else
