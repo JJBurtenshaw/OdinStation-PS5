@@ -38,7 +38,11 @@ list (`odin-games.json`) comes with the app, so the sets are checked against the
 | Left stick | Handlebar, wheel or stick |
 | R2 / L2 | Accelerator / brake (analog when the game has a pedal) |
 | Cross, Circle, Square, Triangle, L1, R1 | Buttons 1 to 6 as Odin's game list names them (where the list gives a button its own pad input, that one instead) |
-| D-pad up, held 2 s | TEST (operator menu); in it, D-pad down is SERVICE (the next item) |
+| D-pad up, with **Enable Test Menu** on | TEST (operator menu) |
+| D-pad down, with **Enable Test Menu** on | SERVICE (the next item) |
+
+**Enable Test Menu** in the game menu is off for every game at first and kept for each game: on, a press of D-pad up
+is TEST and a press of D-pad down is SERVICE; off, the D-pad presses neither.
 
 Football Power's ball kicks, the cabinet link, force feedback and the operator settings Odin keeps between runs aren't
 in yet.

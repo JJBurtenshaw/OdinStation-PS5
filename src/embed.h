@@ -56,6 +56,10 @@ typedef struct
     void (*screens_set)(bool both, void *user);
     /* a Buttons row's choices: 0 (or no function) the pad's buttons (EMBED_PAD_BUTTONS), 2 Off and On (0 and 1) */
     int (*button_choices)(int index, void *user);
+    /* Enable Test Menu, kept by the host for each game (off at first): on, D-pad up presses the board's Test button
+     * and D-pad down its Service button, once a press. No test_menu_set: the menu doesn't offer it */
+    bool test_menu;
+    void (*test_menu_set)(bool on, void *user);
 } EmbedMenu;
 #define EMBED_PAD_BUTTONS {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "None"}
 #define EMBED_PAD_BUTTON_COUNT 9

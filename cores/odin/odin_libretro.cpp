@@ -500,7 +500,7 @@ bool control_pressed(const GameControl &control)
 {
 	const unsigned port = control.player & 1;
 	/* a cabinet's volume buttons are on no pad button: Rolling Extreme's list puts them on the D-pad, which the left
-	 * stick presses too, and D-pad up held is TEST */
+	 * stick presses too, and D-pad up is TEST (with Enable Test Menu on) */
 	if (control.id.rfind("volume", 0) == 0)
 		return false;
 	if (control.role == Role::GUN_OFFSCREEN && gun_in(port))
@@ -577,8 +577,9 @@ uint16_t channel(const GameControl &control)
 	}
 }
 
-/* Player 1's own D-pad, as the frontend reads it before a stick or a mapping drives it (retro_odinstation_dpad): the
- * TEST button's, so that a stick pushed up (a lever, a handlebar) never opens the test menu */
+/* Player 1's own D-pad, as the frontend reads it before a stick or a mapping drives it (retro_odinstation_dpad), and
+ * only while the game's Enable Test Menu is on (the frontend hands neither otherwise): the TEST and SERVICE buttons',
+ * so that a stick pushed up (a lever, a handlebar) never opens the test menu */
 static std::atomic<bool> dpad_up{ false }, dpad_down{ false };
 
 extern "C" void retro_odinstation_dpad(int up, int down)
@@ -587,36 +588,27 @@ extern "C" void retro_odinstation_dpad(int up, int down)
 	dpad_down = down != 0;
 }
 
-/* The board's TEST button, as Supermodel-PS5's: D-pad up held two seconds presses it (once a hold, for a few frames).
- * That turns on the test menu's controls too: D-pad down is SERVICE (the next item) until 20 s go by without D-pad up
- * or down. Called once a frame; `service` true when D-pad down presses SERVICE. */
+/* The board's TEST and SERVICE buttons, as Supermodel-PS5's: a press of D-pad up presses TEST and a press of D-pad
+ * down presses SERVICE, each for a few frames. Called once a frame; `service` true while SERVICE is pressed. */
 struct TestButton {
-	unsigned up_frames = 0, test_frames = 0, idle_frames = 0;
-	bool fired = false, controls = false;
+	unsigned test_frames = 0, service_frames = 0;
+	bool up_was = false, down_was = false;
 	bool frame(bool &service)
 	{
 		const bool up = dpad_up, down = dpad_down;
-		if (up) {
-			if (++up_frames >= 120 && !fired) {
-				fired = true;
-				test_frames = 8;
-				if (!controls)
-					say(RETRO_LOG_INFO, "test menu controls on (D-pad down: SERVICE)");
-				controls = true;
-			}
-		} else {
-			up_frames = 0;
-			fired = false;
+		if (up && !up_was) {
+			test_frames = 8;
+			say(RETRO_LOG_INFO, "D-pad up: TEST");
 		}
-		service = false;
-		if (controls) {
-			idle_frames = up || down ? 0 : idle_frames + 1;
-			service = down;
-			if (idle_frames > 20 * 60) {
-				controls = false;
-				say(RETRO_LOG_INFO, "test menu controls off");
-			}
+		if (down && !down_was) {
+			service_frames = 8;
+			say(RETRO_LOG_INFO, "D-pad down: SERVICE");
 		}
+		up_was = up;
+		down_was = down;
+		service = service_frames > 0;
+		if (service_frames)
+			service_frames--;
 		if (!test_frames)
 			return false;
 		test_frames--;
@@ -1057,8 +1049,8 @@ void PmxBoard::run_frame()
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
  * the rest as the game list wires each control; the analog channels 0x8000 at the centre (hikaru_host.hpp). Select
- * drops a coin, D-pad up held is TEST and D-pad down in it SERVICE (TestButton). R3 is nothing: the game took its
- * SERVICE as a free credit. */
+ * drops a coin, D-pad up is TEST and D-pad down SERVICE (TestButton, with Enable Test Menu on). R3 is nothing: the
+ * game took its SERVICE as a free credit. */
 void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 {
 	in = {};
@@ -1084,7 +1076,7 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 }
 
 /* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
- * Select drops a coin, D-pad up held is TEST and D-pad down in it SERVICE (TestButton). */
+ * Select drops a coin, D-pad up is TEST and D-pad down SERVICE (TestButton, with Enable Test Menu on). */
 void read_controls(Running &r)
 {
 	std::array<uint16_t, 4> switches{};
