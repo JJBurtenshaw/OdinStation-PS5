@@ -3842,7 +3842,11 @@ void app_start_game(int index, bool resume)
         play_load_resume();
     plat_prepare_game(&app.settings);
     if (controls_gun_active())
+#if defined(STATION_ODIN)
+        app_toast("Light gun: point the controller at the screen, {R2} fires, {L3} re-centres");
+#else
         app_toast("Light gun: point the controller at the screen, {R2} fires, {R3} re-centres");
+#endif
     app.screen = SCREEN_GAME;
 }
 
