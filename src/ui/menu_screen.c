@@ -154,8 +154,8 @@ static bool item_shown_now(int i)
 #if defined(STATION_EMBEDDED)
     if (i == MI_DISC || i == MI_AUTO || i == MI_CHEATS || i == MI_ACHIEVEMENTS || i == MI_GUIDE)
         return false;
-    if (i == MI_COIN)
-        return true;
+    if (i == MI_COIN) /* no Insert coin: the touchpad puts a coin in */
+        return false;
     if (i == MI_SHOT)
         return embedded_host_active();
     if (i == MI_SCREENS)
@@ -375,8 +375,12 @@ static void buttons_page(uint32_t pressed)
         }
         text_draw_fit(x + 24, y + 17, 28, FONT_REGULAR, TH_TEXT, ALIGN_LEFT, w * 0.55f, embedded_button_name(i));
         const int c = embedded_button_get(i);
-        const char *pill = embedded_button_choices(i) == 2 ? tr(c > 0 ? "On" : "Off")
-                           : c >= 0 && c < EMBED_PAD_BUTTON_COUNT ? tr(PAD[c]) : tr("Other");
+        if (embedded_button_choices(i) == 2) /* Invert left/right, up/down: a switch, as every on/off setting */
+        {
+            draw_switch(x + w - 16 - 34 * 2.1f, y + 15, 34, c > 0 ? 1.0f : 0.0f);
+            continue;
+        }
+        const char *pill = c >= 0 && c < EMBED_PAD_BUTTON_COUNT ? tr(PAD[c]) : tr("Other");
         draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, pill);
     }
     static const int glyphs[] = {GLYPH_CROSS, GLYPH_CIRCLE};
@@ -902,11 +906,14 @@ void menu_screen(uint32_t pressed)
             value[0] = '\0';
         }
 #endif
-        else if (i == MI_TEST_MENU)
+        else if (i == MI_TEST_MENU) /* a switch, as every on/off setting */
         {
-            str_copy(value, sizeof(value), app_test_menu_on() ? tr("On") : tr("Off"));
-            draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, value);
-            value[0] = '\0';
+            static float test_t = -1.0f;
+            const float target = app_test_menu_on() ? 1.0f : 0.0f;
+            if (test_t < 0)
+                test_t = target;
+            anim_approach(&test_t, target, app.dt, TH_SNAP);
+            draw_switch(x + w - 16 - 34 * 2.1f, y + 15, 34, test_t);
         }
         else if (i == MI_DISC)
         {
