@@ -28,6 +28,7 @@
                                         * here), tall cases too (Settings > Library > Case size, as YmirStation's) */
 /* #define STATION_DVD_ONLY 1 */       /* every game in a DVD case (an Amaray keep case: PS2, GameCube, Wii...) */
 #define STATION_SPLASH_LINE "Sega Hikaru & Gaelco 3D" /* under the name as the app opens (coverflow.c) */
+#define STATION_ARCADE_ART 1           /* title screens and gameplay pictures from the web (src/core/arcade_art.h) */
 #define STATION_ARCADE_SHELF 1         /* Supermodel-PS5's shelf: each game's title screen or screenshot (Skraper's media
                                         * folders beside the sets) as a poster, one made from its name without; the
                                         * arcade themes (coverflow.c, covers.c, theme.c) */
