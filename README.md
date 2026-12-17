@@ -40,7 +40,6 @@ list (`odin-games.json`) comes with the app, so the sets are checked against the
 | Cross, Circle, Square, Triangle, L1, R1 | Buttons 1 to 6 as Odin's game list names them (where the list gives a button its own pad input, that one instead) |
 | D-pad up, with **Enable Test Menu** on | TEST (operator menu) |
 | D-pad down, with **Enable Test Menu** on | SERVICE (the next item) |
-| R3 | SERVICE |
 
 **Enable Test Menu** in the game menu is off for every game at first and kept for each game: on, a press of D-pad up
 is TEST and a press of D-pad down is SERVICE; off, the D-pad presses neither.

@@ -25,6 +25,9 @@
 #include "gamedb.h"
 #include "saturn_db.h"
 #include "net.h"
+#if defined(STATION_ARCADE_ART)
+#include "core/arcade_art.h"
+#endif
 #include "stb_image.h"
 #include "ui/text.h"
 
@@ -1575,6 +1578,59 @@ static uint8_t *produce(const Slot *job, int *w, int *h, bool *placeholder, int 
             return px;
         }
     }
+#if defined(STATION_ARCADE_ART)
+    /* An arcade set's title screen (src/core/arcade_art.h), as the shelf's picture of
+     * it, kept in covers/titles/<set>.png; not looked for again within a week of finding none */
+    {
+        char file[140], url[700];
+        snprintf(file, sizeof(file), "titles/%.100s.png", job->file_name);
+        path_join(path, sizeof(path), paths.covers, file);
+        /* (ArcadeDB's are asked whatever an earlier look remembered: those weren't looked for then) */
+        if (!path_exists(path) && download_enabled && network_failures < 3 &&
+            arcade_art_url(job->file_name, false, url, sizeof(url)) &&
+            (strstr(url, "arcadeitalia") || !missed_recently(job->key)))
+        {
+            SDL_LockMutex(net_lock);
+            char dir[SwanStationPS5_PATH_MAX], target[300];
+            str_copy(dir, sizeof(dir), path);
+            *strrchr(dir, '/') = '\0';
+            make_dirs(dir);
+            NetResult r = net_download(url, path);
+            /* a git symlink (one picture for several sets): the picture it names, in the same folder */
+            if (r == NET_OK && link_target(path, target, sizeof(target)) && strrchr(url, '/'))
+            {
+                size_t w = (size_t)(strrchr(url, '/') + 1 - url);
+                for (const unsigned char *c = (const unsigned char *)target; *c && w + 4 < sizeof(url); ++c)
+                {
+                    if (isalnum(*c) || strchr("-._~", *c))
+                        url[w++] = (char)*c;
+                    else
+                        w += (size_t)snprintf(url + w, sizeof(url) - w, "%%%02X", *c);
+                }
+                url[w] = '\0';
+                remove(path);
+                r = net_download(url, path);
+            }
+            if (r == NET_UNAVAILABLE && ++network_failures == 3)
+                SwanStationPS5_log("covers: network unavailable, downloads paused");
+            if (r == NET_OK)
+                network_failures = 0;
+            if (r != NET_OK || !picture_ok(path, job->title))
+                remove(path);
+            /* (ArcadeDB, for a set libretro-thumbnails lacks: asked again next time, not remembered as none) */
+            if (!path_exists(path) && network_failures == 0 && !strstr(url, "arcadeitalia"))
+                remember_miss(job->key);
+            SwanStationPS5_log("covers: %s's title screen (%s): %s", job->title, url, path_exists(path) ? "ok" : "none");
+            SDL_UnlockMutex(net_lock);
+        }
+        uint8_t *px = path_exists(path) ? load_image(path, w, h) : NULL;
+        if (px)
+        {
+            *source = COVER_FROM_DOWNLOAD;
+            return px;
+        }
+    }
+#endif
     /* by name: libretro-thumbnails' box art, for discs without a (known) serial */
     {
         char file[140];
@@ -1790,7 +1846,7 @@ void covers_start(const Library *lib, const Paths *p, const Settings *settings)
     ++generation;
     paths = *p;
     style = settings->cover_style;
-#if defined(STATION_ARCADE_SHELF)
+#if defined(STATION_ARCADE_SHELF) && !defined(STATION_ARCADE_ART)
     download_enabled = false; /* the PlayStation's cover sites have no arcade flyers: the share's own art only */
 #else
     download_enabled = settings->cover_download && net_available();

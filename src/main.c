@@ -3397,7 +3397,8 @@ static void game_help_draw(void)
         snprintf(menu, sizeof(menu), "%s %s", combo, tr("(hold)"));
     else
         str_copy(menu, sizeof(menu), combo);
-    /* Enable Test Menu on for the game (the game menu): the D-pad's up is TEST, its down SERVICE; off, R3 is SERVICE */
+    /* Enable Test Menu on for the game (the game menu): the D-pad's up is TEST, its down SERVICE; off, neither (R3 is
+     * nothing: the games took its SERVICE as a free credit) */
     const char *lines[5][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
     if (app_test_menu_on())
@@ -3405,8 +3406,6 @@ static void game_help_draw(void)
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-    else
-        lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
     const float shown = (now - help_start) / 1000.0f, left = (help_until - now) / 1000.0f;
     const float a = left < 0.4f ? left / 0.4f : shown < 0.25f ? shown / 0.25f : 1.0f;
     const float size = 26.0f, line = 42.0f, pad = 24.0f, gap = 28.0f;
@@ -3632,6 +3631,11 @@ static void nfs_copy_input(uint32_t *pressed)
     nc.start = true;
 }
 
+bool app_game_loading(void)
+{
+    return nc.active || nc.start;
+}
+
 static void nfs_copy_draw(void)
 {
     if (nc.start)
@@ -3643,7 +3647,7 @@ static void nfs_copy_draw(void)
     if (!nc.active)
         return;
     const float w = (float)plat_width(), h = (float)plat_height();
-    draw_rect(0, 0, w, h, argb_alpha(0xff000000u, 0.85f));
+    draw_rect(0, 0, w, h, argb_alpha(0xff000000u, 0.6f)); /* (over the game's picture, the shelf's launch) */
     const uint64_t done = (uint64_t)SDL_AtomicGet(&nc.done_kb) << 10, total = (uint64_t)SDL_AtomicGet(&nc.total_kb) << 10;
     const uint32_t now = SDL_GetTicks();
     if (done != nc.last_done)

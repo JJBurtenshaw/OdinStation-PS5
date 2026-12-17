@@ -116,7 +116,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(LIBRARY, "Game logos"), /* (the title screens have the logo) */
     DROP(LIBRARY, "Spines"),
     DROP(LIBRARY, "Cover lighting"),
-    DROP(LIBRARY, "Download missing covers"),
+    /* (Download missing covers: title screens and gameplay pictures from the web, src/core/odin_art.c) */
     SWAP(LIBRARY, "Look for every missing cover", ODIN_COVERS_ALL),
     DROP(SYSTEM, "Start BIOS"),
     DROP(SYSTEM, "Region"), /* a new system's emulation rows go in its place: SWAP(SYSTEM, "Region", ...) */
