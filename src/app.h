@@ -97,6 +97,8 @@ void app_rescan_report(void); /* app_rescan, then says how many games there are 
 /* True while NFS shares (Settings > System) are being mounted or their games listed: the shelf says so instead of
  * calling itself empty. */
 bool app_library_loading(void);
+/* True while a game is on its way from the shelf (OdinStation: its sets copied from an NFS share) */
+bool app_game_loading(void);
 void app_restart_covers(void);
 /* The controller that moves through the app (the shelf, Settings, dialogs): player 1's; the others are only for playing.
  * If player 1's isn't connected, the first one that is, so the console is never left without a way to move. */
