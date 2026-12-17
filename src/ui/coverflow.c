@@ -2807,9 +2807,11 @@ static void picker_draw(void)
  * is, with a small spinner left of that line that turns as long as the app draws. Over what is on the screen (the
  * game's title screen as the launch left it), darkened to 60%. progress < 0: not known (a short piece going to and fro
  * on the bar). line: after the percentage, or by itself when it isn't known (NULL: none); warning (amber) and hint
- * (dim) under it (NULL: none). alpha fades it all in, as the launch's zoom does. */
+ * (dim) under it (NULL: none). alpha fades it all in, as the launch's zoom does. moving: the screen is drawn again
+ * each frame while it waits; false where it is the last frame before a load that keeps the app busy (the game started
+ * on the main thread): no spinner then, and no piece on the bar, as neither would move. */
 void shelf_draw_loading_screen(const char *heading, float progress, const char *line, const char *warning,
-                               const char *hint, float alpha)
+                               const char *hint, float alpha, bool moving)
 {
     const float w = (float)plat_width(), h = (float)plat_height();
     const uint32_t now = SDL_GetTicks();
@@ -2833,18 +2835,19 @@ void shelf_draw_loading_screen(const char *heading, float progress, const char *
         else
             snprintf(text, sizeof(text), "%d%%", (int)(f * 100.0f + 0.5f));
     }
-    else
+    else if (moving)
     {
         /* not known: a short piece going to and fro */
         const float seg = bw * 0.2f, x = bx + (bw - seg) * (0.5f + 0.5f * sinf((float)(now % 600000u) / 1000.0f * 2.5f));
         draw_rrect(x, by, seg, bh, bh * 0.5f, argb_alpha(theme.focus, alpha));
-        str_copy(text, sizeof(text), line ? line : "");
     }
+    if (progress < 0.0f)
+        str_copy(text, sizeof(text), line ? line : "");
     text_draw(w * 0.5f, by + 40, 26, FONT_REGULAR, argb_alpha(0xffd0d4dcu, alpha), ALIGN_CENTER, text);
     /* the spinner: eight dots round a ring, the brightest going round, ten steps a second */
     const float cx = w * 0.5f - text_width(26, FONT_REGULAR, text) * 0.5f - 30.0f, cy = by + 40 + 15, r = 10.0f;
     const int dots = 8, lead = (int)(now / 100u) % dots;
-    for (int i = 0; i < dots; ++i)
+    for (int i = 0; moving && i < dots; ++i)
     {
         const float a = 6.2831853f * (float)i / dots;
         const int age = (lead - i + dots) % dots;
@@ -2874,7 +2877,7 @@ void shelf_draw_launch_backdrop(void)
 void shelf_draw_loading(float progress)
 {
     shelf_draw_launch_backdrop();
-    shelf_draw_loading_screen(tr("Loading"), progress, NULL, NULL, NULL, 1.0f);
+    shelf_draw_loading_screen(tr("Loading"), progress, NULL, NULL, NULL, 1.0f, true);
 }
 #endif
 
@@ -4330,8 +4333,9 @@ void shelf_screen(uint32_t pressed)
         poster_grow_next = 1.0f + POSTER_SELECTED_GROW;
         draw_case(shelf_cover(game), &app.library.games[game], CENTER_X, flow_y(), COVER_H * 1.06f * (1.0f + ZOOM_GROW * e),
                   0.0f, 0.0f, 0xffffffffu, false);
+        /* no spinner: the game then starts on this thread, and it would stand still */
         if (!app_game_loading())
-            shelf_draw_loading_screen(tr("Loading"), -1.0f, tr("Starting the game"), NULL, NULL, e);
+            shelf_draw_loading_screen(tr("Loading"), -1.0f, tr("Starting the game"), NULL, NULL, e, false);
     }
     else
 #endif

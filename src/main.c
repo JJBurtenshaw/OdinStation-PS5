@@ -3665,7 +3665,7 @@ static void nfs_copy_draw(void)
         snprintf(wait, sizeof(wait), tr("No data from the share for %u s."), still);
     /* the arcade apps' loading screen (LindberghStation's), over the shelf's launch */
     shelf_draw_loading_screen(tr("Copying from the NFS share"), total ? (float)((double)done / (double)total) : 0.0f,
-                              line, wait, tr("{Circle} Stop"), 1.0f);
+                              line, wait, tr("{Circle} Stop"), 1.0f, true);
 }
 #endif
 
