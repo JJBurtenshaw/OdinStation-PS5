@@ -3646,8 +3646,6 @@ static void nfs_copy_draw(void)
     }
     if (!nc.active)
         return;
-    const float w = (float)plat_width(), h = (float)plat_height();
-    draw_rect(0, 0, w, h, argb_alpha(0xff000000u, 0.6f)); /* (over the game's picture, the shelf's launch) */
     const uint64_t done = (uint64_t)SDL_AtomicGet(&nc.done_kb) << 10, total = (uint64_t)SDL_AtomicGet(&nc.total_kb) << 10;
     const uint32_t now = SDL_GetTicks();
     if (done != nc.last_done)
@@ -3655,27 +3653,19 @@ static void nfs_copy_draw(void)
         nc.last_done = done;
         nc.last_move = now;
     }
-    const float bw = w * 0.5f, bx = (w - bw) * 0.5f, by = h * 0.5f, bh = 14.0f;
-    text_draw(w * 0.5f, by - 90, 40, FONT_BOLD, 0xffffffffu, ALIGN_CENTER, tr("Copying from the NFS share"));
-    draw_rrect(bx, by, bw, bh, bh * 0.5f, 0xff3a3f4au);
-    const float f = total ? (float)((double)done / (double)total) : 0.0f;
-    if (f > 0.0f)
-        draw_rrect(bx, by, fmaxf(bw * fminf(f, 1.0f), bh), bh, bh * 0.5f, theme.focus);
     char line[320];
     if (nc.count > 1)
         snprintf(line, sizeof(line), "%s: %.1f of %.1f MB  (%d of %d)", nc.sets[nc.at], done / 1048576.0,
                  total / 1048576.0, nc.at + 1, nc.count);
     else
         snprintf(line, sizeof(line), "%s: %.1f of %.1f MB", nc.sets[nc.at], done / 1048576.0, total / 1048576.0);
-    text_draw(w * 0.5f, by + 40, 26, FONT_REGULAR, 0xffd0d4dcu, ALIGN_CENTER, line);
     const uint32_t still = (now - nc.last_move) / 1000;
+    char wait[200] = "";
     if (still >= 5)
-    {
-        char wait[200];
         snprintf(wait, sizeof(wait), tr("No data from the share for %u s."), still);
-        text_draw(w * 0.5f, by + 84, 26, FONT_REGULAR, 0xffffc060u, ALIGN_CENTER, wait);
-    }
-    text_draw(w * 0.5f, by + 128, 24, FONT_REGULAR, 0xff9098a8u, ALIGN_CENTER, tr("{Circle} Stop"));
+    /* the arcade apps' loading screen (LindberghStation's), over the shelf's launch */
+    shelf_draw_loading_screen(tr("Copying from the NFS share"), total ? (float)((double)done / (double)total) : 0.0f,
+                              line, wait, tr("{Circle} Stop"), 1.0f);
 }
 #endif
 

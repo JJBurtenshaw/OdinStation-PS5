@@ -55,6 +55,12 @@ const Game *shelf_current_game(void);
 void shelf_folder_tag(const Game *g, char *out, size_t size);
 #if defined(STATION_ARCADE_SHELF)
 void shelf_controls_tag(const Game *g, char *out, size_t size); /* "Joystick, 3 buttons", "Light gun"... */
+void shelf_draw_launch_backdrop(void);     /* the launched game's title screen, zoomed, on black */
+void shelf_draw_loading(float progress); /* a game loading: its picture and the loading screen (progress < 0: unknown) */
+/* the arcade apps' loading screen (LindberghStation's) over what is drawn: heading over the game's name, a bar, a line
+ * with a spinner (progress < 0: unknown), a warning and a hint (each NULL for none), faded by alpha */
+void shelf_draw_loading_screen(const char *heading, float progress, const char *line, const char *warning,
+                               const char *hint, float alpha);
 #endif
 const char *shelf_sort_name(int sort);
 
