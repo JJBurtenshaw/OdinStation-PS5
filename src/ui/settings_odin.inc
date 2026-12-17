@@ -53,10 +53,6 @@ static const Row ODIN_COVERS_ALL[] = {
      APPLY_NOW, SP_EXPORT_ART, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
-static const Row ODIN_SAVES[] = {
-    {NULL, "Saves", "Each game's save RAM (the test core counts {Circle} presses in it): see them, export them, delete them, or import a .sav file. Also on the shelf with {Touchpad}.",
-     K_ACTION, APPLY_NOW, SP_MEMCARDS, true, NO_FIELD, NULL, 0, 0, NULL},
-};
 
 #if defined(STATION_CASE_CHOICE)
 static const char *const ODIN_CASE_STYLES[] = {"Jewel case", "DVD case", "By cover"};
@@ -106,7 +102,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Light gun", ODIN_AIM),
     DROP(CONTROLS, "Stick response"),
     DROP(CONTROLS, "Touchpad shortcuts"),
-    SWAP(LIBRARY, "Memory cards", ODIN_SAVES),
+    DROP(LIBRARY, "Memory cards"), /* no Saves screen (STATION_NO_SAVES_SCREEN): the boards keep their own */
     /* the arcade shelf (Supermodel-PS5's): title screens as posters, no discs or cases */
     DROP(LIBRARY, "Disc animation"),
     DROP(LIBRARY, "Disc in tray"),

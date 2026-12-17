@@ -61,13 +61,15 @@
 #define STATION_SPLASH_LINE "Sega Model 1, Model 2, Model 3 and System 32" /* under the name as the app opens */
 #endif
 #if defined(STATION_ARCADE_SHELF)
-#define FLOW_SHIFT 175.0f /* the title screens lower still, into the room above the hints */
-#define TITLE_SHIFT 10.0f /* and their name and tags 65 px lower than before, between the tabs and the pictures */
+#define FLOW_SHIFT 175.0f
+#define TITLE_SHIFT -115.0f /* the name and tags lower, just over the pictures */
+#define POSTER_DROP 130.0f  /* the title screens' middle this far under the screen's, into the room above the hints */
 #define ZOOM_TIME 0.6f    /* a game starting: everything but its picture fades out as the picture comes forward */
 #define ZOOM_GROW 0.08f
 #else
 #define FLOW_SHIFT 100.0f /* the cover row of the default layout sits lower, centred with its title and tags */
 #define TITLE_SHIFT 0.0f
+#define POSTER_DROP 0.0f
 #endif
 #define COVER_H 500.0f
 /* YmirStation: the shelf's cases are as wide as each other, a tall one (a North American Saturn game's) about 1.75 times
@@ -1331,7 +1333,7 @@ static void draw_poster(PlatTexture *tex, const Game *g, float cx, float table, 
     /* a wide one (the Multi 32's two screens): the box's width, black above and below, the same size as the rest */
     const bool wide = tex && aspect >= 1.6f;
     const float pw = fill || wide ? box_w : fminf(box_w, box * aspect), ph = fill || wide ? box : pw / aspect;
-    const float mid = plat_height() * 0.5f;
+    const float mid = plat_height() * 0.5f + POSTER_DROP;
     table = mid + ph * 0.5f;
     const float top = table - ph;
     if (ta > 0)
@@ -4251,7 +4253,7 @@ void shelf_screen(uint32_t pressed)
         draw_case(shelf_cover(game), &app.library.games[game], CENTER_X, flow_y(), COVER_H * 1.06f * (1.0f + ZOOM_GROW * e),
                   0.0f, 0.0f, 0xffffffffu, false);
         if (!app_game_loading())
-            text_draw(CENTER_X, flow_y() + COVER_H * 0.5f * 1.06f * 1.10f * (1.0f + ZOOM_GROW) + 40.0f, 30, FONT_REGULAR,
+            text_draw(CENTER_X, plat_height() * 0.5f + POSTER_DROP + 300.0f, 30, FONT_REGULAR,
                       argb_alpha(TH_TEXT_DIM, e), ALIGN_CENTER, tr("Loading..."));
     }
     else
