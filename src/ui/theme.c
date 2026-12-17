@@ -228,7 +228,7 @@ static const Theme THEMES[THEME_COUNT] = {
         .plain_selection = true, .wallpaper = "shelf_bg.jpg",
         .font_regular = "fonts/Kanit-500.ttf", .font_bold = "fonts/Kanit-600.ttf"},
 #else
-    [THEME_MODEL3] = { /* Asgard, OdinStation's own: its nebula (systems/odin/assets/shelf_bg.jpg), deep blue and gold */
+    [THEME_MODEL3] = { /* Asgard, OdinStation's own: the Midnight Aurora sky (systems/odin/assets/shelf_bg.jpg), deep blue and gold */
         .bg = 0xff060a18u, .bg_deep = 0xff03050eu, .card = 0xff0e1630u, .card_soft = 0xe00e1630u,
         .row_selected = 0xff3a2c12u, .focus = 0xfff2b23cu, .pill = 0xff131d3cu, .switch_on = 0xffe8a52au,
         .switch_off = 0xff2c3658u, .text = 0xfff2f4fau, .text_dim = 0xff8f9bbcu, .text_soft = 0xffd2dbf0u,
