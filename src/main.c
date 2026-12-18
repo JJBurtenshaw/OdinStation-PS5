@@ -287,6 +287,47 @@ void app_test_menu_set(bool on)
     (void)on;
 }
 #endif
+#if defined(STATION_ODIN)
+/* The in-game menu's Buttons (menu_screen.c, as Supermodel-PS5's): the core lists player 1's buttons of the game and
+ * keeps the pad button chosen for each (cores/odin/odin_libretro.cpp, retro_odinstation_button_*) */
+int odin_retro_odinstation_button_count(void);
+const char *odin_retro_odinstation_button_name(int index);
+int odin_retro_odinstation_button_get(int index);
+void odin_retro_odinstation_button_set(int index, int choice);
+void odin_retro_odinstation_buttons_reset(void);
+int odin_retro_odinstation_left_stick_analog(void);
+
+int embedded_buttons_count(void)
+{
+    return app.game ? odin_retro_odinstation_button_count() : 0;
+}
+
+const char *embedded_button_name(int index)
+{
+    return odin_retro_odinstation_button_name(index);
+}
+
+int embedded_button_get(int index)
+{
+    return odin_retro_odinstation_button_get(index);
+}
+
+int embedded_button_choices(int index)
+{
+    (void)index;
+    return 0; /* the pad's buttons */
+}
+
+void embedded_button_set(int index, int choice)
+{
+    odin_retro_odinstation_button_set(index, choice);
+}
+
+void embedded_buttons_reset(void)
+{
+    odin_retro_odinstation_buttons_reset();
+}
+#endif
 #if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 void *tdefl_write_image_to_png_file_in_memory(const void *image, int w, int h, int num_chans, size_t *len_out);
 void mz_free(void *p);
@@ -4363,6 +4404,10 @@ static void game_screen(PadState *pads)
         const int saturn_pad = i < 2 ? controls_saturn_pad(i, &app.settings) : SATURN_CONTROL_PAD;
         bool map = app.settings.stick_dpad != STICK_DPAD_OFF && saturn_pad != SATURN_3D_PAD &&
                    saturn_pad != SATURN_ARCADE_RACER;
+#elif defined(STATION_ODIN)
+        /* the stick drives the D-pad, unless the game reads it as a stick (Air Trix's yaw: its LEFT and RIGHT buttons
+         * are on the D-pad, and turning pressed them) */
+        bool map = app.settings.stick_dpad != STICK_DPAD_OFF && !odin_retro_odinstation_left_stick_analog();
 #elif defined(SwanStationPS5_STATION)
         bool map = app.settings.stick_dpad != STICK_DPAD_OFF; /* a digital pad: the stick drives the D-pad */
 #else

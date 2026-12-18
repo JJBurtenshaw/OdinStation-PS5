@@ -18,6 +18,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <array>
@@ -524,6 +525,30 @@ bool pressed(unsigned port, unsigned id)
 	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
+/* The in-game menu's Buttons (src/ui/menu_screen.c, as Supermodel-PS5's): player 1's buttons of the game, each put on
+ * another pad button or on none, kept in <saves>/<set>/buttons.txt ("<control's id>=<libretro button>", -1 for none).
+ * Player 2's same button ("2p_..." for "1p_...") follows on player 2's pad. */
+struct ButtonChoices {
+	std::string file;
+	std::vector<GameControl> list;   /* player 1's, as the menu lists them */
+	std::vector<std::string> names;  /* their names as the menu shows them */
+	std::map<std::string, int> chosen; /* id: the libretro button, -1 for none */
+} buttons;
+
+/* The pad buttons the menu offers, in src/embed.h's EMBED_PAD_BUTTONS order: Cross, Circle, Square, Triangle, L1, R1,
+ * L2, R2 (then None) */
+constexpr unsigned MENU_PAD[] = { RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_Y,
+	                          RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R,
+	                          RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2 };
+constexpr int MENU_NONE = 8;
+
+static std::string player1_id(const GameControl &control)
+{
+	if (control.player == 1 && control.id.rfind("2p_", 0) == 0)
+		return "1p_" + control.id.substr(3);
+	return control.id;
+}
+
 bool control_pressed(const GameControl &control)
 {
 	const unsigned port = control.player & 1;
@@ -531,6 +556,9 @@ bool control_pressed(const GameControl &control)
 	 * stick presses too, and D-pad up is TEST (with Enable Test Menu on) */
 	if (control.id.rfind("volume", 0) == 0)
 		return false;
+	if (!buttons.chosen.empty())
+		if (const auto it = buttons.chosen.find(player1_id(control)); it != buttons.chosen.end())
+			return it->second >= 0 && pressed(port, static_cast<unsigned>(it->second));
 	if (control.role == Role::GUN_OFFSCREEN && gun_in(port))
 		return input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
 	for (const std::string &name : control.pad)
@@ -560,6 +588,146 @@ bool control_pressed(const GameControl &control)
 	if (const std::optional<unsigned> id = role_button(control.role))
 		return pressed(port, *id);
 	return false;
+}
+
+/* A button's pad button as the game list wires it (its own pad inputs first, then its role's); -1 for none */
+static int default_button(const GameControl &control)
+{
+	for (const std::string &name : control.pad)
+		if (const std::optional<unsigned> id = pad_button(name))
+			return static_cast<int>(*id);
+	if (const std::optional<unsigned> id = role_button(control.role))
+		return static_cast<int>(*id);
+	return -1;
+}
+
+/* "1P WATER" -> "Water", "LEFT" -> "Left" */
+static std::string menu_name(const std::string &name)
+{
+	std::string out = name.rfind("1P ", 0) == 0 ? name.substr(3) : name;
+	bool start = true;
+	for (char &c : out) {
+		const unsigned char u = static_cast<unsigned char>(c);
+		c = static_cast<char>(start ? std::toupper(u) : std::tolower(u));
+		start = !std::isalnum(u);
+	}
+	return out;
+}
+
+static void buttons_save()
+{
+	if (buttons.file.empty())
+		return;
+	if (buttons.chosen.empty()) {
+		std::remove(buttons.file.c_str());
+		return;
+	}
+	if (FILE *f = std::fopen(buttons.file.c_str(), "w")) {
+		for (const auto &[id, button] : buttons.chosen)
+			std::fprintf(f, "%s=%d\n", id.c_str(), button);
+		std::fclose(f);
+	}
+}
+
+/* The game's buttons for the menu, and those chosen in earlier runs */
+static void buttons_load(const Game &game, const std::string &saves)
+{
+	buttons = {};
+	for (const GameControl &control : game.controls) {
+		if (control.player != 0 || control.type != GameControl::Type::BUTTON || control.id.rfind("volume", 0) == 0)
+			continue;
+		switch (control.role) {
+		case Role::START: case Role::SERVICE: case Role::GUN_OFFSCREEN: case Role::COIN1: case Role::COIN2:
+		case Role::TEST: case Role::BOARD_TEST: case Role::BOARD_SERVICE:
+		case Role::STICK_UP: case Role::STICK_DOWN: case Role::STICK_LEFT: case Role::STICK_RIGHT:
+		case Role::STICK2_UP: case Role::STICK2_DOWN: case Role::STICK2_LEFT: case Role::STICK2_RIGHT:
+			continue;
+		default: break;
+		}
+		buttons.list.push_back(control);
+		buttons.names.push_back(menu_name(control.name));
+	}
+	if (saves.empty())
+		return;
+	std::error_code error;
+	std::filesystem::create_directories(saves + "/" + game.name, error);
+	buttons.file = saves + "/" + game.name + "/buttons.txt";
+	if (FILE *f = std::fopen(buttons.file.c_str(), "r")) {
+		char line[256];
+		while (std::fgets(line, sizeof(line), f)) {
+			char *eq = std::strchr(line, '=');
+			if (!eq)
+				continue;
+			*eq = '\0';
+			for (const GameControl &control : buttons.list)
+				if (control.id == line)
+					buttons.chosen[control.id] = std::atoi(eq + 1);
+		}
+		std::fclose(f);
+	}
+	if (!buttons.chosen.empty())
+		say(RETRO_LOG_INFO, "%s: %zu buttons as chosen in the menu (%s)", game.name.c_str(), buttons.chosen.size(),
+		    buttons.file.c_str());
+}
+
+extern "C" int retro_odinstation_button_count(void)
+{
+	return static_cast<int>(buttons.list.size());
+}
+
+extern "C" const char *retro_odinstation_button_name(int index)
+{
+	return index >= 0 && index < static_cast<int>(buttons.names.size()) ? buttons.names[index].c_str() : "";
+}
+
+/* Which of the menu's choices a button is on: 0 to 7 a pad button, 8 none, -1 another (the D-pad) */
+extern "C" int retro_odinstation_button_get(int index)
+{
+	if (index < 0 || index >= static_cast<int>(buttons.list.size()))
+		return -1;
+	const GameControl &control = buttons.list[index];
+	const auto it = buttons.chosen.find(control.id);
+	const int button = it != buttons.chosen.end() ? it->second : default_button(control);
+	if (button < 0)
+		return MENU_NONE;
+	for (int c = 0; c < MENU_NONE; c++)
+		if (static_cast<int>(MENU_PAD[c]) == button)
+			return c;
+	return -1;
+}
+
+extern "C" void retro_odinstation_button_set(int index, int choice)
+{
+	if (index < 0 || index >= static_cast<int>(buttons.list.size()) || choice < 0 || choice > MENU_NONE)
+		return;
+	const GameControl &control = buttons.list[index];
+	buttons.chosen[control.id] = choice == MENU_NONE ? -1 : static_cast<int>(MENU_PAD[choice]);
+	say(RETRO_LOG_INFO, "buttons: %s on %d", control.id.c_str(), buttons.chosen[control.id]);
+	buttons_save();
+}
+
+extern "C" void retro_odinstation_buttons_reset(void)
+{
+	buttons.chosen.clear();
+	buttons_save();
+	say(RETRO_LOG_INFO, "buttons: back to the game list's");
+}
+
+/* Whether the game reads player 1's left stick as an analog control (a board's yaw, a wheel, a sight): then the
+ * frontend leaves the D-pad alone when the stick moves (main.c), so that steering doesn't press the game's buttons
+ * wired to the D-pad as well (Air Trix's LEFT and RIGHT) */
+extern "C" int retro_odinstation_left_stick_analog(void)
+{
+	if (!running)
+		return 0;
+	for (const GameControl &control : running->game.controls)
+		if (control.player == 0 && control.type == GameControl::Type::ANALOG)
+			switch (control.role) {
+			case Role::STEER: case Role::STICK_X: case Role::STICK_Y: case Role::GUN_X: case Role::GUN_Y:
+				return 1;
+			default: break;
+			}
+	return 0;
 }
 
 /* An analog control's ADC channel, 0 to 0xFFFF, as Odin's ControlPanel::channel makes it from a gamepad: a stick
@@ -1421,6 +1589,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
+	buttons_load(r->game, saves);
 	if (r->game.machine == "hikaru") {
 		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines
 		 * (HikaruBoard::tell_times). Off by default: it reads the clock several times a slice, ~3 ms a frame. */
@@ -1468,6 +1637,7 @@ RETRO_API void retro_unload_game(void)
 		running->board->attach_renderer(nullptr);
 	}
 	running.reset();
+	buttons = {};
 	vk_graphics.reset();
 	vk_card.reset();
 	vk_host = nullptr;

@@ -98,6 +98,9 @@ enum
 bool embedded_host_active(void);
 bool embedded_host_can_save(void);
 bool embedded_host_in_test(void);
+#endif
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
+/* the game's buttons, for the in-game menu's Buttons (OdinStation: the core's list, main.c) */
 int embedded_buttons_count(void);
 /* Screens (a game on two): 0 for a game on one, else 1 (the left one shown) or 2 (both); set: both or the left */
 int embedded_screens(void);

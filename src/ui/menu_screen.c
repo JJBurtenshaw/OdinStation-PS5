@@ -26,6 +26,7 @@ int app_embedded_menu_end(int result); /* main.c: the in-game menu over the host
 #endif
 #if defined(STATION_ODIN)
 bool app_game_screenshot(int where, char *msg, size_t size); /* main.c: the game's picture kept (shot_page) */
+#include "../embed.h" /* (EMBED_PAD_BUTTONS: the Buttons page's choices) */
 #endif
 
 #include <math.h>
@@ -170,6 +171,8 @@ static bool item_shown_now(int i)
 #if defined(STATION_ODIN)
     if (i == MI_SHOT)
         return true; /* the game's picture for the shelf, Details or a file, as Supermodel-PS5's */
+    if (i == MI_BUTTONS)
+        return embedded_buttons_count() > 0; /* the game's buttons, as Supermodel-PS5's */
 #endif
     if (i == MI_COIN || i == MI_TEST || i == MI_BUTTONS || i == MI_SHOT || i == MI_SCREENS)
         return false;
@@ -298,7 +301,7 @@ static void draw_slots(float x, float y, float w, bool active)
     plat_set_clip(0, 0, 0, 0);
 }
 
-#if defined(STATION_EMBEDDED)
+#if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 /* The game's buttons: each one's pad button, changed with {Left} and {Right} at once (kept for the game by the host),
  * and Reset to defaults at the end. {Circle} goes back to the menu. */
 static void buttons_page(uint32_t pressed)
@@ -380,7 +383,12 @@ static void buttons_page(uint32_t pressed)
             draw_switch(x + w - 16 - 34 * 2.1f, y + 15, 34, c > 0 ? 1.0f : 0.0f);
             continue;
         }
-        const char *pill = c >= 0 && c < EMBED_PAD_BUTTON_COUNT ? tr(PAD[c]) : tr("Other");
+#if defined(STATION_ODIN)
+        const char *other = tr("D-pad"); /* (the game list's LEFT, RIGHT... buttons on the D-pad, as Air Trix's) */
+#else
+        const char *other = tr("Other");
+#endif
+        const char *pill = c >= 0 && c < EMBED_PAD_BUTTON_COUNT ? tr(PAD[c]) : other;
         draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, pill);
     }
     static const int glyphs[] = {GLYPH_CROSS, GLYPH_CIRCLE};
@@ -524,6 +532,11 @@ void menu_screen(uint32_t pressed)
     if (M.shot)
     {
         shot_page(pressed);
+        return;
+    }
+    if (M.buttons)
+    {
+        buttons_page(pressed);
         return;
     }
 #endif
@@ -753,6 +766,13 @@ void menu_screen(uint32_t pressed)
             M.shot = true;
             M.shot_cursor = 0;
             M.shot_y = 0;
+            return;
+        case MI_BUTTONS:
+            sfx_play(SFX_SELECT);
+            M.buttons = true;
+            M.button_cursor = 0;
+            M.button_y = 0;
+            M.button_scroll = 0;
             return;
 #endif
         case MI_RESET:
