@@ -55,7 +55,7 @@ lld=$(command -v ld.lld-18 || command -v ld.lld)
 mapfile -t sources < <(
     cd "$odin/src" && find odin/machine odin/common -name '*.cpp' | sort | sed "s#^#$odin/src/#"
     for f in host/app/games.cpp host/app/rom_files.cpp host/app/zip_crc.cpp host/app/user_files.cpp \
-        host/input/roles.cpp host/input/sockets.cpp; do echo "$odin/src/odin/$f"; done
+        host/input/roles.cpp host/input/sockets.cpp host/app/ball_kick.cpp; do echo "$odin/src/odin/$f"; done
     # The Hikaru's renderer, its Vulkan half, on the card the Station host gives the core (cores/odin/odin_libretro.cpp)
     find "$odin/src/odin/host/renderer/hikaru" -maxdepth 1 -name '*.cpp' | sort
     find "$odin/src/odin/host/renderer/hikaru/vk" -name '*.cpp' | sort

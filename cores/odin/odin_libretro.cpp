@@ -12,8 +12,8 @@
  *
  * The PowerVR board (ATV Track, Smashing Drive, Gaelco Football) is drawn the same way (PmxBoard).
  *
- * Not yet: Football Power's and Gaelco Football's ball kicks
- * (Odin's BallKick); the cabinet link; force feedback; the EEPROM/NAND settings Odin keeps in kept.bin.
+ * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
+ * Not yet: the cabinet link; force feedback.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -42,6 +42,7 @@
 #include <vulkan/vulkan.h>
 #include "libretro_vulkan.h"
 
+#include "odin/host/app/ball_kick.hpp"
 #include "odin/host/app/games.hpp"
 #include "odin/host/app/rom_files.hpp"
 #include "odin/host/audio/dac_stage.hpp"
@@ -114,6 +115,9 @@ struct Board {
 	virtual bool load_state(const std::string &path) = 0;
 	virtual void set_switches(const std::array<uint16_t, 4> &switches) = 0;
 	virtual void set_analog(const std::array<uint8_t, 4> &analog) = 0;
+	/* A football cabinet's ball (Football Power, Gaelco Football): its sensors as each player's kick leaves them */
+	virtual odin::BallKick make_kick() const { return odin::BallKick({ 0x80, 0x80, 0x80 }, 0.0f); }
+	virtual void set_balls(const std::array<odin::BallKick::Sensors, 2> &, const std::array<bool, 2> &) {}
 	/* A board drawn on the GPU (Hikaru): its renderer, made on the host's card (context_reset) and gone with it */
 	virtual bool draws_on_gpu() const { return false; }
 	virtual void attach_renderer(odin::HostGraphics *) {}
@@ -143,6 +147,16 @@ struct Gaelco3dBoard final : Board {
 	bool load_state(const std::string &path) override { return board->load_state(path); }
 	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog(analog); }
+	/* Football Power's ball, as Odin's gaelco3d_play.cpp kicks it (its BALL_LIFT and BALL_SOFT) */
+	odin::BallKick make_kick() const override { return odin::BallKick(Gaelco3d::BALL_AT_REST, 120.0f, 21.0f); }
+	void set_balls(const std::array<odin::BallKick::Sensors, 2> &sensors, const std::array<bool, 2> &) override
+	{
+		/* a kick holds the accelerometers at these levels while it lasts (gaelco3d_play.cpp) */
+		const auto levels = [](const odin::BallKick::Sensors &s) {
+			return std::array<uint8_t, 3>{ static_cast<uint8_t>(0x80 + (s[0] - 0x80) / 2), s[1], s[2] };
+		};
+		board->set_ball_sensors({ levels(sensors[0]), levels(sensors[1]) });
+	}
 	std::unique_ptr<Gaelco3d> board;
 	std::string kept; /* the game's EEPROM (its settings, records), as Odin keeps it: <saves>/<set>/kept.bin */
 };
@@ -343,6 +357,9 @@ struct Running {
 	bool coin_was = false;
 	std::vector<uint32_t> frame; /* XRGB8888 */
 	std::string state_path;      /* the scratch file of earlier builds' states, removed when the game ends */
+	/* each player's kick of the ball (a football cabinet's): the right stick, as Odin's gamepad kicks it */
+	std::array<std::optional<odin::BallKick>, 2> kicks;
+	bool balls = false;
 };
 
 std::unique_ptr<Running> running;
@@ -1207,7 +1224,7 @@ bool Board::handed_over() { return vk_hand_over(); }
 /* Gaelco's PowerVR board (Odin's atvtrack_play.cpp): ATV Track, Gaelco Football (REF. 020419), Smashing Drive
  * (REF. 010131). Two SH-4s through Odin's code generation; the Neon 250's scenes drawn by Odin's Vulkan drawing
  * (draw_pmx) on the host's GPU, as the Hikaru's. Its sound: the DAC's left and right (the woofer channel is not mixed
- * in yet). Gaelco Football's balls are not in yet. */
+ * in yet). Gaelco Football's ball: kicked with the right stick (read_controls). */
 struct PmxBoard final : Board {
 	PmxBoard(const Game &game, const std::string &saves);
 	~PmxBoard() override
@@ -1236,6 +1253,12 @@ struct PmxBoard final : Board {
 		board->set_switches(bytes);
 	}
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog(analog); }
+	/* Gaelco Football's ball, as Odin's atvtrack_play.cpp kicks it */
+	odin::BallKick make_kick() const override { return odin::BallKick(odin::AtvTrack::BALL_AT_REST, 200.0f); }
+	void set_balls(const std::array<odin::BallKick::Sensors, 2> &sensors, const std::array<bool, 2> &kicked) override
+	{
+		board->set_ball_sensors(sensors, kicked);
+	}
 	bool draws_on_gpu() const override { return true; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
 	bool drew() const override { return drawing != nullptr; }
@@ -1424,6 +1447,32 @@ void read_controls(Running &r)
 	}
 	for (const PortSwitch pin : r.game.grounded_pins)
 		close(pin);
+	/* the ball: each player's kick from their stick (side then forward), as Odin's BallKick reads a gamepad */
+	if (r.balls) {
+		std::array<float, 2> side{}, forward{};
+		std::array<bool, 2> has{};
+		for (const GameControl &control : r.game.controls) {
+			if (control.ball == GameControl::Ball::NONE)
+				continue;
+			const float at = (static_cast<float>(channel(control)) - 32768.0f) / 32768.0f;
+			if (control.ball == GameControl::Ball::SIDE)
+				side[control.player & 1] = at;
+			else
+				forward[control.player & 1] = -at;
+			has[control.player & 1] = true;
+		}
+		std::array<odin::BallKick::Sensors, 2> sensors{};
+		std::array<bool, 2> kicked{};
+		for (unsigned p = 0; p < 2; p++) {
+			if (!r.kicks[p])
+				r.kicks[p].emplace(r.board->make_kick());
+			if (has[p])
+				r.kicks[p]->read(side[p], forward[p]);
+			sensors[p] = r.kicks[p]->sensors();
+			kicked[p] = r.kicks[p]->kicked();
+		}
+		r.board->set_balls(sensors, kicked);
+	}
 	for (const unsigned ch : r.game.grounded_analog)
 		analog[ch & 3] = 0;
 	r.board->set_switches(switches);
@@ -1734,6 +1783,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		r->board = std::make_unique<RollextBoard>(r->game, saves);
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game, saves);
+	for (const GameControl &control : r->game.controls)
+		r->balls = r->balls || control.ball != GameControl::Ball::NONE;
 	r->frame.assign(size_t{ r->board->width } * r->board->height, 0);
 	/* A board drawn on the GPU asks the host for Vulkan; refused, it runs with a black picture */
 	hw_asked = false;
