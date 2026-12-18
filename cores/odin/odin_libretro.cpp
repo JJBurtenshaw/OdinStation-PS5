@@ -590,6 +590,30 @@ bool control_pressed(const GameControl &control)
 	return false;
 }
 
+/* A gear lever (a control of positions: NASCAR Arcade's H shifter, Speed Up's two gears), as Odin's gamepad works it:
+ * R1 a gear up, L1 a gear down, from the first position (N, or the low gear). Its position now, once a frame. */
+struct GearLever {
+	unsigned at = 0;
+	bool up_was = false, down_was = false;
+};
+std::map<std::string, GearLever> gears;
+
+static unsigned gear_position(const GameControl &control)
+{
+	GearLever &lever = gears[std::to_string(control.player) + control.id];
+	const unsigned port = control.player & 1;
+	const bool up = pressed(port, RETRO_DEVICE_ID_JOYPAD_R), down = pressed(port, RETRO_DEVICE_ID_JOYPAD_L);
+	if (down && !lever.down_was && lever.at > 0)
+		lever.at--;
+	if (up && !lever.up_was && lever.at + 1 < control.positions.size())
+		lever.at++;
+	if ((up && !lever.up_was) || (down && !lever.down_was))
+		say(RETRO_LOG_INFO, "%s: %s", control.id.c_str(), control.positions[lever.at].name.c_str());
+	lever.up_was = up;
+	lever.down_was = down;
+	return lever.at;
+}
+
 /* A button's pad button as the game list wires it (its own pad inputs first, then its role's); -1 for none */
 static int default_button(const GameControl &control)
 {
@@ -633,6 +657,7 @@ static void buttons_save()
 static void buttons_load(const Game &game, const std::string &saves)
 {
 	buttons = {};
+	gears.clear();
 	for (const GameControl &control : game.controls) {
 		if (control.player != 0 || control.type != GameControl::Type::BUTTON || control.id.rfind("volume", 0) == 0)
 			continue;
@@ -1266,6 +1291,12 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 				in.jvs_analog[control.analog] = channel(control);
 			continue;
 		}
+		if (control.type == GameControl::Type::POSITIONS) {
+			if (!control.positions.empty())
+				for (const odin::JvsSwitch &sw : control.positions[gear_position(control)].switches)
+					in.jvs_player[sw.player & 1] |= sw.mask;
+			continue;
+		}
 		if (control.button.mask && control_pressed(control))
 			in.jvs_player[control.button.player & 1] |= control.button.mask;
 	}
@@ -1294,6 +1325,13 @@ void read_controls(Running &r)
 	if (service)
 		close(r.board->service);
 	for (const GameControl &control : r.game.controls) {
+		/* a gear lever on one pin (Speed Up's): closed in the positions that have a switch */
+		if (control.type == GameControl::Type::POSITIONS) {
+			if (control.port && !control.positions.empty() &&
+			    !control.positions[gear_position(control)].switches.empty())
+				close(*control.port);
+			continue;
+		}
 		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
 			close(*control.port);
 		if (control.span)
