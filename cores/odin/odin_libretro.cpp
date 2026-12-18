@@ -53,6 +53,7 @@
 #include "odin/machine/boards/hikaru/hikaru_draw.hpp"
 #include "odin/machine/boards/rollext/rollext.hpp"
 #include "odin/machine/boards/atvtrack/atvtrack.hpp"
+#include "odin/machine/cabinet/drive_board.hpp"
 #include "odin/host/renderer/hikaru/renderer_programs.hpp"
 #include "odin/host/video/display_options.hpp"
 #include "odin/machine/core/state_file.hpp"
@@ -125,6 +126,17 @@ struct Board {
 	/* The picture of the frame is handed to the host (vk_hand_over), the board's own way: the Hikaru hands its
 	 * picture over in run_frame */
 	virtual bool handed_over();
+	/* What the cabinet shakes with this frame, as Odin's boards give it to its Controls::show (Rumble): its outputs
+	 * (JVS order, output n at bit 7 - (n - 1) % 8 of byte (n - 1) / 8) and how hard each drives, the torque asked of
+	 * its wheel's motor (-DriveBoard::MOST to MOST, right positive), the pad's own shake the board works out, and
+	 * the sound of the vibration device of its optional board. Called once after each frame. */
+	struct Feel {
+		std::span<const uint8_t> outputs, levels;
+		std::optional<int> torque;
+		std::optional<odin::Board::PadShake> shake;
+		std::span<const int16_t> shaker;
+	};
+	virtual Feel feel() { return {}; }
 	unsigned width = 0, height = 0;
 	double fps = 60, sample_rate = 44100;
 	/* The cabinet's own pins: the coin, SERVICE and TEST */
@@ -157,8 +169,16 @@ struct Gaelco3dBoard final : Board {
 		};
 		board->set_ball_sensors({ levels(sensors[0]), levels(sensors[1]) });
 	}
+	Feel feel() override;
 	std::unique_ptr<Gaelco3d> board;
 	std::string kept; /* the game's EEPROM (its settings, records), as Odin keeps it: <saves>/<set>/kept.bin */
+	/* Speed Up's wheel motor (gaelco3d_play.cpp: drive_torque, shake_pad) */
+	bool wheel_motor = false;
+	std::array<uint8_t, 1> outputs{};
+	std::array<uint8_t, 8> levels{};
+	std::optional<odin::Board::PadShake> pad;
+	unsigned let_go = 0;
+	int let_go_hit = 0;
 };
 
 /* Odin's rollext_play.cpp: Rolling Extreme. Its D3PLUS-4 is drawn on the CPU; its TMS320C82 runs through Odin's code
@@ -178,8 +198,14 @@ struct RollextBoard final : Board {
 	bool load_state(const std::string &path) override { return board->load_state(path); }
 	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog({ analog[0], analog[1] }); }
+	Feel feel() override;
 	std::unique_ptr<Rollext> board;
 	std::string kept; /* the game's EEPROM (its settings), as Odin keeps it: <saves>/<set>/kept.bin */
+	/* its handlebar's motor (rollext_play.cpp: drive_torque, shake_pad) */
+	bool wheel_motor = false;
+	std::array<uint8_t, 1> outputs{};
+	std::array<uint8_t, 4> levels{};
+	std::optional<odin::Board::PadShake> pad;
 	/* left and right through the board's front stages (rollext_play.cpp: 3.3 k, 56 k... about 8 kHz), into the
 	 * amplifiers' coupling */
 	static constexpr odin::DacStage::Parts FRONT{ 3300, 1e-9, 56e3, 330e-12, 56e3, 680e-12, 56e3, 100e-12 };
@@ -346,8 +372,118 @@ struct HikaruBoard final : Board {
 		bool coin_was = false;
 		void read_inputs(odin::CabinetInputs &inputs) override;
 	} pad;
+	Feel feel() override
+	{
+		return { board->io_outputs(), board->output_levels(), board->drive_torque(), board->pad_shake(),
+			 board->sound(true) };
+	}
 	std::unique_ptr<Hikaru> board;
 	std::vector<uint32_t> black;
+};
+
+/* A shake follows what drives it over about four frames, as a motor speeds up and slows down (Odin's
+ * AudioOut::smoothed, HEURISTIC) */
+static uint16_t smoothed(uint16_t was, uint16_t now) { return static_cast<uint16_t>((3 * was + now) / 4); }
+
+/* The DualSense's two motors as the cabinet shakes, as Odin's Controls::show shakes a gamepad (controls.cpp): each
+ * player's rumble outputs that are on, as hard as they drive (Brave Firefighters' nozzles, ATV Track's platform,
+ * Smashing Drive's seat); for player 1, the sound of the optional board's vibration device (Star Wars Racer), and the
+ * shocks among the forces of the wheel's motor: the drive board's command on its outputs (NASCAR Arcade), or a motor
+ * the board drives itself (Speed Up, Rolling Extreme, ATV Track, Smashing Drive), unless the board works out the pad's
+ * shake itself. A mute output (NASCAR's bass shaker) stills the vibration device. */
+retro_rumble_interface rumble_if;
+
+struct Rumble {
+	static constexpr uint16_t RUMBLE = 0xC000, FELT_STEP = 0x1000;
+	std::vector<odin::GameOutput> outputs;
+	bool option_vibration = false, wheel_motor = false;
+	unsigned drive_output = 0;
+	uint16_t felt_level = 0, drive_level = 0;
+	int force_was = 0, force_before = 0, wheel_was = -1;
+	std::array<double, 4> wheel_moves{};
+	unsigned wheel_move = 0;
+	std::array<std::array<uint16_t, 2>, 2> sent{};
+	bool any = false;
+
+	void start(const Game &game)
+	{
+		outputs = game.outputs;
+		option_vibration = game.option_vibration;
+		wheel_motor = game.wheel_motor;
+		drive_output = game.drive_first_output;
+		any = game.shakes();
+	}
+	/* How hard a vibration device fed by a sound shakes (AudioOut::shake_of, HEURISTIC) */
+	static uint16_t shake_of(std::span<const int16_t> stereo)
+	{
+		const size_t frames = stereo.size() / 2;
+		double sum = 0;
+		for (size_t i = 0; i < frames; i++) {
+			const double both = (stereo[2 * i] + stereo[2 * i + 1]) / 2.0;
+			sum += both * both;
+		}
+		const double level = frames ? std::sqrt(sum / static_cast<double>(frames)) / 32768.0 : 0;
+		return level < 1.0 / 32 ? 0 : static_cast<uint16_t>(std::lround(std::min(1.0, level * 2) * 0xFFFF));
+	}
+	void set(unsigned port, uint16_t heavy, uint16_t light)
+	{
+		/* a shake that lasts is sent again each frame: the host's motors stop by themselves 2 s after the last
+		 * word (plat_rumble), so the game menu stills them */
+		if (!rumble_if.set_rumble_state || (sent[port][0] == heavy && sent[port][1] == light && !heavy && !light))
+			return;
+		rumble_if.set_rumble_state(port, RETRO_RUMBLE_STRONG, heavy);
+		rumble_if.set_rumble_state(port, RETRO_RUMBLE_WEAK, light);
+		sent[port] = { heavy, light };
+	}
+	void stop()
+	{
+		for (unsigned port = 0; port < 2; port++)
+			set(port, 0, 0);
+	}
+	/* wheel: player 1's wheel (the left stick across), 0 to 65535 */
+	void frame(const Board::Feel &feel, int wheel)
+	{
+		if (!any)
+			return;
+		const auto on = [&feel](const odin::GameOutput &output) {
+			return odin::jvs::output_on(feel.outputs, output.output - 1);
+		};
+		bool still = false;
+		for (const odin::GameOutput &output : outputs)
+			still = still || (output.role == odin::GameOutput::Role::MUTE && on(output));
+		felt_level = option_vibration && !still ? smoothed(felt_level, shake_of(feel.shaker)) : 0;
+
+		const int commanded =
+		    drive_output ? odin::DriveBoard::force_of(odin::DriveBoard::command(feel.outputs, drive_output)) : 0;
+		const bool own_motor = !drive_output && wheel_motor && feel.torque;
+		const int force = own_motor ? *feel.torque : commanded;
+		if (wheel_was < 0)
+			wheel_was = wheel;
+		wheel_moves[wheel_move++ % wheel_moves.size()] = std::abs(wheel - wheel_was) / 65535.0;
+		wheel_was = wheel;
+		const double moved = *std::max_element(wheel_moves.begin(), wheel_moves.end());
+		const uint16_t jolt = own_motor ? odin::DriveBoard::jolt_of(force - force_before, moved, 2)
+		                                : odin::DriveBoard::jolt_of(force - force_was, moved);
+		force_before = force_was;
+		force_was = force;
+		const std::optional<odin::Board::PadShake> own_shake = wheel_motor ? feel.shake : std::nullopt;
+		const uint16_t drive = own_shake ? 0 : jolt;
+		drive_level = std::max(drive, smoothed(drive_level, drive));
+		const uint16_t felt = std::max(felt_level, drive_level) / FELT_STEP * FELT_STEP;
+		const uint16_t felt_heavy = own_shake ? std::max(felt, own_shake->heavy) / FELT_STEP * FELT_STEP : felt;
+		const uint16_t felt_light = own_shake ? std::max(felt, own_shake->light) / FELT_STEP * FELT_STEP : felt;
+
+		for (unsigned player = 0; player < 2; player++) {
+			unsigned level = 0;
+			for (const odin::GameOutput &output : outputs)
+				if (output.role == odin::GameOutput::Role::RUMBLE && output.player == player && on(output))
+					level = std::max<unsigned>(
+					    level, output.output <= feel.levels.size() ? feel.levels[output.output - 1] : 255u);
+			const uint16_t driven = static_cast<uint16_t>(RUMBLE * level / 255 / FELT_STEP * FELT_STEP);
+			set(player, std::max<uint16_t>(driven, player ? 0 : felt_heavy),
+			    std::max<uint16_t>(driven, player ? 0 : felt_light));
+		}
+	}
 };
 
 struct Running {
@@ -360,6 +496,8 @@ struct Running {
 	/* each player's kick of the ball (a football cabinet's): the right stick, as Odin's gamepad kicks it */
 	std::array<std::optional<odin::BallKick>, 2> kicks;
 	bool balls = false;
+	Rumble rumble;
+	~Running() { rumble.stop(); }
 };
 
 std::unique_ptr<Running> running;
@@ -413,7 +551,7 @@ static std::string kept_path(const Game &game, const std::string &saves)
 }
 
 Gaelco3dBoard::Gaelco3dBoard(const Game &game, const std::string &saves)
-	: board(std::make_unique<Gaelco3d>(gaelco3d_roms(game))), kept(kept_path(game, saves))
+	: board(std::make_unique<Gaelco3d>(gaelco3d_roms(game))), kept(kept_path(game, saves)), wheel_motor(game.wheel_motor)
 {
 	board->set_name(game.name);
 	if (!kept.empty())
@@ -448,7 +586,7 @@ Rollext::Roms rollext_roms(const Game &game)
 }
 
 RollextBoard::RollextBoard(const Game &game, const std::string &saves)
-	: board(std::make_unique<Rollext>(rollext_roms(game))), kept(kept_path(game, saves))
+	: board(std::make_unique<Rollext>(rollext_roms(game))), kept(kept_path(game, saves)), wheel_motor(game.wheel_motor)
 {
 	board->set_name(game.name);
 	if (!kept.empty())
@@ -481,6 +619,76 @@ void RollextBoard::run_frame()
 		front[i] = left(in[i]);
 		front[i + 1] = right(in[i + 1]);
 	}
+}
+
+/* Speed Up's wheel motor, as gaelco3d_play.cpp drives a wheel and a pad with it: its full force (MOTOR_FULL), the buzz
+ * its program adds at every frame the wheel's spring is on (BUZZ_MOST), the thud of a hit and of a landing
+ * (HIT_THUD, LANDING_*: Odin's HEURISTICs) */
+Board::Feel Gaelco3dBoard::feel()
+{
+	constexpr int MOTOR_FULL = 74, BUZZ_MOST = 5;
+	constexpr double HIT_THUD = 0.7, LANDING_LEAST = 0.4, LANDING_FRAMES = 60.0;
+	constexpr unsigned LANDING_LONGEST = 120;
+
+	outputs.fill(0);
+	levels.fill(0);
+	for (unsigned bit = 0; bit < 8; bit++)
+		if (board->outputs() & 1u << bit) {
+			outputs[0] = static_cast<uint8_t>(outputs[0] | 0x80u >> bit);
+			levels[bit] = 255;
+		}
+	const std::optional<Gaelco3d::MotorParts> parts = board->motor_parts();
+	if (!wheel_motor || !parts) {
+		pad.reset();
+		return { outputs, levels, std::nullopt, std::nullopt, {} };
+	}
+	const auto level = [](double share) { return static_cast<uint16_t>(std::lround(std::min(1.0, share) * 0xFFFF)); };
+	const int felt = std::max(std::abs(board->motor() - std::clamp(parts->spring, -128, 127)) - BUZZ_MOST, 0);
+	const uint16_t effects = level(2.0 * felt / MOTOR_FULL);
+	uint16_t thud = 0;
+	if (!parts->spring_on) {
+		if (let_go++ == 0)
+			let_go_hit = parts->hit;
+	} else if (let_go) {
+		if (let_go_hit)
+			thud = level(HIT_THUD);
+		else if (let_go <= LANDING_LONGEST)
+			thud = level(LANDING_LEAST + let_go / LANDING_FRAMES);
+		let_go = 0;
+	}
+	odin::Board::PadShake shake = pad.value_or(odin::Board::PadShake{});
+	const uint16_t heavy = std::max(thud, parts->hit ? effects : uint16_t{ 0 });
+	const uint16_t light = parts->hit ? uint16_t{ 0 } : effects;
+	shake.heavy = std::max(heavy, smoothed(shake.heavy, heavy));
+	shake.light = std::max(light, smoothed(shake.light, light));
+	pad = shake;
+	const int most = odin::DriveBoard::MOST;
+	return { outputs, levels, std::clamp(-board->motor() * most / MOTOR_FULL, -most, most), pad, {} };
+}
+
+/* Rolling Extreme's handlebar motor, as rollext_play.cpp: the jolts twice over against the motor's whole byte */
+Board::Feel RollextBoard::feel()
+{
+	constexpr double JOLT_FULL = 127.0 / 2.0;
+	outputs.fill(0);
+	levels.fill(0);
+	for (unsigned bit = 0; bit < levels.size(); bit++)
+		if (board->outputs() & 1u << bit) {
+			outputs[0] = static_cast<uint8_t>(outputs[0] | 0x80u >> bit);
+			levels[bit] = 255;
+		}
+	if (!wheel_motor) {
+		pad.reset();
+		return { outputs, levels, std::nullopt, std::nullopt, {} };
+	}
+	const double share = std::min(1.0, std::abs(board->motor_jolt()) / JOLT_FULL);
+	const auto level = static_cast<uint16_t>(std::lround(share * 0xFFFF));
+	odin::Board::PadShake shake = pad.value_or(odin::Board::PadShake{});
+	shake.heavy = std::max(level, smoothed(shake.heavy, level));
+	shake.light = shake.heavy;
+	pad = shake;
+	const int most = odin::DriveBoard::MOST;
+	return { outputs, levels, std::clamp(-board->motor() * most / 127, -most, most), pad, {} };
 }
 
 /* The RetroPad button a control is pressed with: the gamepad input the game list names for it (SDL's names), else
@@ -1264,6 +1472,10 @@ struct PmxBoard final : Board {
 	bool drew() const override { return drawing != nullptr; }
 
 	static constexpr unsigned VOLUME_FROM = 60, VOLUME_DOWN_FRAMES = 200, VOLUME_GAP = 10, VOLUME_UP_STANDARD = 147;
+	Feel feel() override;
+	bool wheel_motor = false;
+	std::array<uint8_t, 3> outputs{};
+	std::array<uint8_t, 20> levels{};
 	std::unique_ptr<odin::AtvTrack> board;
 	std::unique_ptr<odin::Drawing> drawing;
 	std::string kept, game_name;
@@ -1289,6 +1501,7 @@ std::unique_ptr<odin::AtvTrack> make_pmx_board(const Game &game)
 
 PmxBoard::PmxBoard(const Game &game, const std::string &saves) : board(make_pmx_board(game)), game_name(game.name)
 {
+	wheel_motor = game.wheel_motor;
 	board->set_name(game.name);
 	board->set_verbose(false);
 	board->set_motion_platform(game.motion_platform);
@@ -1353,6 +1566,29 @@ void PmxBoard::attach_renderer(odin::HostGraphics *graphics)
 		drawing->list_pmx_in(kept_list);
 	say(RETRO_LOG_INFO, "the PowerVR scenes are drawn on the GPU (%u programs made ready: %u read back, %u compiled)",
 	    static_cast<unsigned>(keys.size()), drawing->programs_read_back(), drawing->programs_compiled());
+}
+
+/* ATV Track's platform and Smashing Drive's seat and wheel motors, as atvtrack_play.cpp: the system pins, then the
+ * motor DAC's four channels as outputs 17 to 20, how hard each drives; the wheel motor's two channels, one each way */
+Board::Feel PmxBoard::feel()
+{
+	outputs.fill(0);
+	levels.fill(0);
+	for (unsigned bit = 0; bit < 11; bit++)
+		if (board->system_pins() & 1u << bit) {
+			outputs[bit / 8] = static_cast<uint8_t>(outputs[bit / 8] | 0x80u >> (bit % 8));
+			levels[bit] = 255;
+		}
+	const auto &motors = board->motors();
+	for (unsigned channel = 0; channel < 4; channel++) {
+		levels[16 + channel] = motors[channel];
+		if (motors[channel])
+			outputs[2] = static_cast<uint8_t>(outputs[2] | 0x80u >> channel);
+	}
+	std::optional<int> torque;
+	if (wheel_motor)
+		torque = (static_cast<int>(motors[0]) - static_cast<int>(motors[1])) * odin::DriveBoard::MOST / 255;
+	return { outputs, levels, torque, std::nullopt, {} };
 }
 
 /* A frame as atvtrack_play.cpp runs it: the board's frame, then its scene drawn when it rendered one, and the
@@ -1804,6 +2040,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	frames_run = 0;
 	retro_run_us = 0;
 	running = std::move(r);
+	if (!rumble_if.set_rumble_state)
+		environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble_if);
+	running->rumble.start(running->game);
 	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
 	return true;
 }
@@ -1848,6 +2087,8 @@ RETRO_API void retro_run(void)
 	read_controls(r);
 	retro_controls_us += us(clock::now() - began);
 	r.board->run_frame();
+	r.rumble.frame(r.board->feel(),
+	               input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) + 32768);
 	const auto out_at = clock::now();
 	if (r.board->drew() && r.board->handed_over())
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0);

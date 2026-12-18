@@ -45,6 +45,9 @@ menu on the shelf, with the USA version first where there is one.
   down its SERVICE button, for the operator menus.
 - **Screenshots**: the game menu's Screenshot keeps the game's picture as its title screen on the shelf, as its picture
   in Details, or as a file.
+- **Force feedback** on the DualSense's motors: Brave Firefighters' nozzle, the wheel motors of NASCAR Arcade, Speed Up,
+  ATV Track, Smashing Drive and Rolling Extreme, the seat and platform motors, and Star Wars Racer's seat
+  (Settings > Controls > Vibration).
 - **Settings kept**: the operator settings the boards keep in their EEPROM (difficulty, coinage, high scores) are
   saved for each game.
 
@@ -144,7 +147,7 @@ make SYSTEM=odin                 # dist/PPSA98649/ and dist/OdinStation-PS5-v<ve
 
 ## Not done yet
 
-- Force feedback and the cabinet link (two cabinets playing together).
+- The cabinet link (two cabinets playing together).
 - The cabinets' volume buttons are left off on purpose.
 
 ## Credits and licences

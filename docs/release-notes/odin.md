@@ -21,9 +21,11 @@ boards, drawn with Vulkan and opening on a shelf of the games' title screens.
   D-pad down its SERVICE button
 - **Screenshots** kept as a game's title screen on the shelf, its picture in Details, or a file
 - **Button help** at the bottom left as each game starts (Settings > Controls > Help when a game starts)
+- **Force feedback** on the DualSense's motors, from the cabinets' wheel, seat, platform and nozzle motors
+  (Settings > Controls > Vibration)
 - **Operator settings kept**: each board's EEPROM (difficulty, coinage, high scores) is saved for each game
 
-Not in yet: force feedback and the cabinet link.
+Not in yet: the cabinet link.
 
 Needs a jailbroken PS5 with etaHEN or kstuff, and ShadowMountPlus. Install: copy the `PPSA98649` folder to
 `/data/homebrew/` and set its permissions to `777`, then put your ROM sets in `/data/OdinStation/games/` (the Hikaru

@@ -41,6 +41,12 @@ static const Row ODIN_LAUNCH[] = {
 
 static const char *const ODIN_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
+/* Force feedback (the core's Rumble): what shakes the controller in Odin's games */
+static const Row ODIN_VIBRATION[] = {
+    {NULL, "Vibration", "The cabinet's shakes on the controller's motors: Brave Firefighters' nozzle, the wheel motors of NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling Extreme, the seat and platform motors, and Star Wars Racer's seat.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(vibration), VIBRATIONS, 5, 0},
+};
+
 static const Row ODIN_HELP[] = {
     {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, and, with the game's Enable Test Menu on, {Up} for the test menu and {Down} for service. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), ODIN_HELP_TIMES, 5, 0, NULL},
@@ -88,13 +94,12 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(GRAPHICS, "Precise geometry (PGXP)"),
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),
-    /* Controls: a digital pad without rumble (a new system with an analog pad or rumble keeps those rows) */
+    /* Controls: a digital pad, with the cabinets' force feedback on its motors */
     DROP(CONTROLS, "Controller"),
     SWAP(CONTROLS, "Left stick as D-pad", ODIN_PADS),
-    DROP(CONTROLS, "Vibration"),
+    SWAP(CONTROLS, "Vibration", ODIN_VIBRATION),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     SWAP(CONTROLS, "Players", ODIN_PLAYERS),
-    DROP(CONTROLS, "Rumble feel"),
     DROP(CONTROLS, "Trigger effects"),
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
