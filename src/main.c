@@ -327,6 +327,19 @@ void embedded_buttons_reset(void)
 {
     odin_retro_odinstation_buttons_reset();
 }
+
+const char *odin_retro_odinstation_button_help(int index);
+const char *odin_retro_odinstation_controls_help(void);
+
+const char *embedded_button_help(int index)
+{
+    return app.game ? odin_retro_odinstation_button_help(index) : "";
+}
+
+const char *embedded_controls_help(void)
+{
+    return app.game ? odin_retro_odinstation_controls_help() : "";
+}
 #endif
 #if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 void *tdefl_write_image_to_png_file_in_memory(const void *image, int w, int h, int num_chans, size_t *len_out);

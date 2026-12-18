@@ -301,6 +301,41 @@ static void draw_slots(float x, float y, float w, bool active)
     plat_set_clip(0, 0, 0, 0);
 }
 
+#if defined(STATION_ODIN)
+const char *embedded_button_help(int index); /* main.c: what a button does, from the core ("" when unknown) */
+const char *embedded_controls_help(void);    /* main.c: the game's sticks, wheel, pedals and gear lever */
+
+static float help_measure(const char *s, size_t n, void *ctx)
+{
+    char line[512];
+    if (n >= sizeof(line))
+        return 1e9f;
+    memcpy(line, s, n);
+    line[n] = '\0';
+    return text_width(*(const float *)ctx, FONT_REGULAR, line);
+}
+
+/* Text wrapped at spaces within w; the height it took */
+static float help_draw(float x, float y, float w, float size, uint32_t argb, const char *s)
+{
+    char line[512];
+    float yy = y;
+    while (s && *s)
+    {
+        size_t n = text_wrap_point(s, w, help_measure, &size);
+        if (n == 0 || n >= sizeof(line))
+            n = strlen(s) < sizeof(line) - 1 ? strlen(s) : sizeof(line) - 1;
+        memcpy(line, s, n);
+        line[n] = '\0';
+        text_draw(x, yy, size, FONT_REGULAR, argb, ALIGN_LEFT, line);
+        yy += size * 1.4f;
+        s += n;
+        while (*s == ' ')
+            ++s;
+    }
+    return yy - y;
+}
+#endif
 #if defined(STATION_EMBEDDED) || defined(STATION_ODIN)
 /* The game's buttons: each one's pad button, changed with {Left} and {Right} at once (kept for the game by the host),
  * and Reset to defaults at the end. {Circle} goes back to the menu. */
@@ -349,7 +384,12 @@ static void buttons_page(uint32_t pressed)
     if (app.game)
         text_draw_fit(px + 48, 110, 24, FONT_REGULAR, TH_TEXT_DIM, ALIGN_LEFT, pw - 96, shelf_game_title(app.game));
     const float row_h = 72, top = 170, x = px + 32, w = pw - 64;
-    const float view = plat_height() - top - 120;
+#if defined(STATION_ODIN)
+    const float help_room = 190; /* under the rows: what the selected button does, then the game's sticks */
+#else
+    const float help_room = 0;
+#endif
+    const float view = plat_height() - top - 120 - help_room;
     const float sel = top + M.button_cursor * row_h;
     /* keep the selected row in view */
     float scroll_target = M.button_scroll;
@@ -391,6 +431,17 @@ static void buttons_page(uint32_t pressed)
         const char *pill = c >= 0 && c < EMBED_PAD_BUTTON_COUNT ? tr(PAD[c]) : other;
         draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, pill);
     }
+#if defined(STATION_ODIN)
+    {
+        const float hy = plat_height() - 120 - help_room + 16;
+        draw_rect(x, hy, w, 2, TH_DIVIDER);
+        float used = 18;
+        const char *what = M.button_cursor < count ? tr(embedded_button_help(M.button_cursor)) : "";
+        if (what[0])
+            used += help_draw(x + 8, hy + used, w - 16, 26, TH_TEXT_SOFT, what) + 8;
+        help_draw(x + 8, hy + used, w - 16, 22, TH_TEXT_DIM, tr(embedded_controls_help()));
+    }
+#endif
     static const int glyphs[] = {GLYPH_CROSS, GLYPH_CIRCLE};
     static const char *const labels[] = {"Change", "Back"};
     app_draw_hints(glyphs, labels, 2, NULL);

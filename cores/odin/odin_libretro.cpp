@@ -535,6 +535,8 @@ struct ButtonChoices {
 	std::map<std::string, int> chosen; /* id: the libretro button, -1 for none */
 } buttons;
 
+std::string button_family; /* the game's family (its parent set), for BUTTON_HELP */
+
 /* The pad buttons the menu offers, in src/embed.h's EMBED_PAD_BUTTONS order: Cross, Circle, Square, Triangle, L1, R1,
  * L2, R2 (then None) */
 constexpr unsigned MENU_PAD[] = { RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_Y,
@@ -658,6 +660,7 @@ static void buttons_load(const Game &game, const std::string &saves)
 {
 	buttons = {};
 	gears.clear();
+	button_family = game.family();
 	for (const GameControl &control : game.controls) {
 		if (control.player != 0 || control.type != GameControl::Type::BUTTON || control.id.rfind("volume", 0) == 0)
 			continue;
@@ -693,6 +696,88 @@ static void buttons_load(const Game &game, const std::string &saves)
 	if (!buttons.chosen.empty())
 		say(RETRO_LOG_INFO, "%s: %zu buttons as chosen in the menu (%s)", game.name.c_str(), buttons.chosen.size(),
 		    buttons.file.c_str());
+}
+
+/* What each button does, for the Buttons page: by the game's family (its parent set) and the cabinet's name of the
+ * control, from the operator manuals where they say (Air Trix's, Star Wars Racer Arcade's, Radikal Bikers'); "" for the
+ * game's sticks, wheel, pedals and gear lever, shown under its name. */
+struct ButtonHelp {
+	const char *family, *name, *text;
+};
+constexpr ButtonHelp BUTTON_HELP[] = {
+	{ "airtrix", "", "Left stick: curve (lean the board). Right stick: spin (swing the board)." },
+	{ "airtrix", "LEFT", "Select in the menus (the cabinet's left select button)." },
+	{ "airtrix", "RIGHT", "Select in the menus (the cabinet's right select button)." },
+	{ "airtrix", "UP", "Kick the board's front: kick off a lip to launch into a trick." },
+	{ "airtrix", "DOWN", "Kick the board's back." },
+	{ "braveff", "", "Aim the hose by tilting the controller (Gyro aiming), or with the left stick. L3 re-centres." },
+	{ "braveff", "1P WATER", "Spray water from the hose." },
+	{ "braveff", "1P FOG", "Spray a wide fog from the hose." },
+	{ "pharrier", "", "Left stick: fly and aim." },
+	{ "pharrier", "BULLET", "Rapid shot." },
+	{ "pharrier", "MISSILE", "Lock-on: hold to lock onto targets, let go to fire at them." },
+	{ "pharrier", "BOMB", "Power bomb (bought in the shop between stages)." },
+	{ "pharrier", "VR L", "The cabinet's left VR button (view change)." },
+	{ "pharrier", "VR R", "The cabinet's right VR button (view change)." },
+	{ "swracer", "", "Left and right sticks, up and down: the two throttle levers. Both forward to speed up, one further "
+	                 "than the other to turn." },
+	{ "swracer", "BOOST", "A burst of speed for a short time, three a race." },
+	{ "swracer", "BRAKE", "The brake lever: slows the pod quickly." },
+	{ "swracer", "LEFT BUTTON", "The cabinet's left button (menus)." },
+	{ "swracer", "RIGHT BUTTON", "The cabinet's right button (menus)." },
+	{ "sgnascar", "", "Left stick: steer. R2: gas, L2: brake. R1 and L1: shift up and down (N, then 1 to 4)." },
+	{ "sgnascar", "VIEW CHANGE BUTTON", "Change the camera view." },
+	{ "von4", "", "Left and right sticks: the two levers. Both forward to walk, one forward and one back to turn." },
+	{ "von4", "LEFT-LEVER TRIGGER", "Fire the left-hand weapon (both triggers: the centre weapon)." },
+	{ "von4", "RIGHT-LEVER TRIGGER", "Fire the right-hand weapon (both triggers: the centre weapon)." },
+	{ "von4", "LEFT-LEVER TURBO", "Turbo: a dash, and a turbo attack with a trigger." },
+	{ "von4", "RIGHT-LEVER TURBO", "Turbo: a dash, and a turbo attack with a trigger." },
+	{ "von4", "P.I.B.", "Partner button: signals your teammate." },
+	{ "atvtrack", "", "Left stick: the handlebar. R2: throttle." },
+	{ "atvtrack", "LEFT BRAKE LEVER", "Brake (the left lever)." },
+	{ "atvtrack", "RIGHT BRAKE LEVER", "Brake (the right lever)." },
+	{ "gfootbal", "", "Left stick or D-pad: run. Right stick: kick the ball (sideways and forward)." },
+	{ "footbpow14", "", "Left stick or D-pad: run. Right stick: kick the ball (sideways and forward)." },
+	{ "footbpow14", "1P DRIBBLING", "Dribble." },
+	{ "footbpow14", "1P DEFENSE", "Defend: tackle." },
+	{ "smashdrv", "", "Left stick: steer." },
+	{ "smashdrv", "ACCELERATOR", "Accelerate." },
+	{ "smashdrv", "BRAKE", "Brake." },
+	{ "smashdrv", "HORN", "Sound the horn." },
+	{ "radikalb", "", "Left stick: steer. R2: accelerate, L2: brake." },
+	{ "radikalb", "VIEW CHANGE", "Change the camera view." },
+	{ "radikalb", "HANDLE UP", "Pull the handlebar back: lift the front wheel." },
+	{ "radikalb", "ACCELERATOR", "Accelerate." },
+	{ "radikalb", "BRAKE", "Brake." },
+	{ "speedup", "", "Left stick: steer. R2: accelerate. R1 and L1: shift up and down (two gears)." },
+	{ "speedup", "BRAKE", "Brake." },
+	{ "speedup", "VIEW", "Change the camera view." },
+	{ "surfplnt", "", "Left stick: the surfboard's joystick." },
+	{ "rollext", "", "Left stick: steer." },
+	{ "rollext", "LEFT BRAKE", "Brake (left)." },
+	{ "rollext", "RIGHT BRAKE", "Brake (right)." },
+	{ "rollext", "LEFT SMASH", "Hit a rival skater on your left." },
+	{ "rollext", "RIGHT SMASH", "Hit a rival skater on your right." },
+	{ "rollext", "VIEW CHANGE", "Change the camera view." },
+};
+
+
+static const char *button_help(const std::string &name)
+{
+	for (const ButtonHelp &help : BUTTON_HELP)
+		if (button_family == help.family && name == help.name)
+			return help.text;
+	return "";
+}
+
+extern "C" const char *retro_odinstation_button_help(int index)
+{
+	return index >= 0 && index < static_cast<int>(buttons.list.size()) ? button_help(buttons.list[index].name) : "";
+}
+
+extern "C" const char *retro_odinstation_controls_help(void)
+{
+	return button_help("");
 }
 
 extern "C" int retro_odinstation_button_count(void)
@@ -1627,6 +1712,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
+	/* Air Trix: the board's roll (curving, as its manual says) on the left stick and its yaw (spinning) on the right,
+	 * as a pad's turning is the left stick's; the list has them the other way round */
+	if (r->game.family() == "airtrix")
+		for (GameControl &control : r->game.controls)
+			if (control.role == Role::STICK_X || control.role == Role::STICK2_X)
+				control.role = control.role == Role::STICK_X ? Role::STICK2_X : Role::STICK_X;
 	buttons_load(r->game, saves);
 	if (r->game.machine == "hikaru") {
 		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines
