@@ -42,7 +42,7 @@ static const Row ODIN_LAUNCH[] = {
 static const char *const ODIN_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
 static const Row ODIN_HELP[] = {
-    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, {Up} held for the test menu (there {Down} moves to the next item) and {R3} for service. How long it stays, or Off.",
+    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, and, with the game's Enable Test Menu on, {Up} for the test menu and {Down} for service. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), ODIN_HELP_TIMES, 5, 0, NULL},
 };
 
