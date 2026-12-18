@@ -76,31 +76,32 @@ static inline const OdinTitle *odin_title_of(const char *path)
     return NULL;
 }
 
-/* What a game's cabinet was: its board, maker, year and controls (English, as the shelf's tags say them) */
+/* What a game's cabinet was: its board, maker, year, controls (English, as the shelf's tags say them) and players */
 typedef struct
 {
     const char *group, *board, *maker;
     int year;
     const char *controls;
+    int players; /* how many play at once on one cabinet */
 } OdinGameInfo;
 
 static inline const OdinGameInfo *odin_game_info(const char *group)
 {
     static const OdinGameInfo INFO[] = {
-        {"radikalb", "Gaelco 3D", "Gaelco", 1998, "Motorbike handlebars"},
-        {"footbpow", "Gaelco 3D", "Gaelco", 1999, "Trackballs"},
-        {"speedup", "Gaelco 3D", "Gaelco", 1996, "Wheel and pedals"},
-        {"surfplnt", "Gaelco 3D", "Gaelco", 1997, "Surfboard"},
-        {"rollext", "Gaelco TMS320C82", "Gaelco", 1999, "Skates platform"},
-        {"atvtrack", "Gaelco PowerVR", "Gaelco", 2002, "Quad bike handlebars"},
-        {"gfootbal", "Gaelco PowerVR", "Gaelco", 2002, "A ball to kick"},
-        {"smashdrv", "Gaelco PowerVR", "Gaelco", 2000, "Wheel and pedals"},
-        {"airtrix", "Hikaru", "Sega", 2000, "Skateboard"},
-        {"braveff", "Hikaru", "Sega", 1999, "Fire hose"},
-        {"pharrier", "Hikaru", "Sega", 2000, "Flight stick"},
-        {"swracer", "Hikaru", "Sega", 2000, "Pod controls"},
-        {"sgnascar", "Hikaru", "Sega", 2000, "Wheel and pedals"},
-        {"von4", "Hikaru", "Sega", 2001, "Twin sticks"},
+        {"radikalb", "Gaelco 3D", "Gaelco", 1998, "Motorbike handlebars", 1},
+        {"footbpow", "Gaelco 3D", "Gaelco", 1999, "Trackballs", 2},
+        {"speedup", "Gaelco 3D", "Gaelco", 1996, "Wheel and pedals", 1},
+        {"surfplnt", "Gaelco 3D", "Gaelco", 1997, "Surfboard", 1},
+        {"rollext", "Gaelco TMS320C82", "Gaelco", 1999, "Skates platform", 1},
+        {"atvtrack", "Gaelco PowerVR", "Gaelco", 2002, "Quad bike handlebars", 1},
+        {"gfootbal", "Gaelco PowerVR", "Gaelco", 2002, "A ball to kick", 1},
+        {"smashdrv", "Gaelco PowerVR", "Gaelco", 2000, "Wheel and pedals", 1},
+        {"airtrix", "Hikaru", "Sega", 2000, "Skateboard", 1},
+        {"braveff", "Hikaru", "Sega", 1999, "Fire hose", 2},
+        {"pharrier", "Hikaru", "Sega", 2000, "Flight stick", 1},
+        {"swracer", "Hikaru", "Sega", 2000, "Pod controls", 1},
+        {"sgnascar", "Hikaru", "Sega", 2000, "Wheel and pedals", 1},
+        {"von4", "Hikaru", "Sega", 2001, "Twin sticks", 2},
     };
     for (size_t i = 0; group && i < sizeof(INFO) / sizeof(INFO[0]); ++i)
         if (!strcmp(INFO[i].group, group))

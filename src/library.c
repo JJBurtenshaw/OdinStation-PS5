@@ -1657,6 +1657,7 @@ bool embed_game_info(const char *path, EmbedGame *out)
         str_copy(out->board, sizeof(out->board), info->board);
         str_copy(out->controls, sizeof(out->controls), info->controls);
         out->year = info->year;
+        out->players = info->players;
     }
     return true;
 }
