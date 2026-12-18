@@ -1,51 +1,128 @@
-<p align="center"><img src="systems/odin/art/station-logo.png" width="240" alt="OdinStation logo"></p>
+<p align="center">
+  <img src="systems/odin/assets/logo.png" width="60%" alt="OdinStation for PlayStation 5" />
+</p>
 
 # OdinStation-PS5
 
-> **Work in progress.** The Gaelco 3D games run at full speed on a PS5 (Radikal Bikers, Speed Up and Surf Planet tried);
-> Rolling Extreme is in, untried; the GPU boards aren't in yet.
+**Sega Hikaru and Gaelco 3D arcade games on a jailbroken PS5**, by JJBurtenshaw.
 
-**Odin's arcade emulation for jailbroken PS5**, by JJBurtenshaw. It runs
-[Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil (the SEGA Hikaru and Gaelco 3D arcade emulator)
-inside the Station interface that YmirStation, TurboStation, MegaStation and CycleStation share.
+OdinStation runs [Odin](https://github.com/Tovarichtch/Odin), Réda Chérif-Touil's emulator of the Sega Hikaru and
+Gaelco 3D arcade boards, drawn with Vulkan and opening on a shelf of the games' title screens. The shelf is the
+interface the Station apps share ([StubStation-PS5](https://github.com/JJBurtenshaw/StubStation-PS5), after
+[SwanStationPS5](https://github.com/darkxex/SwanStationPS5) by AngelXex), built into the app.
 
-## Where it stands
+Based on [Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil, and licensed like it under the
+[GPL-3.0](LICENSE).
 
-| Board | Games | State |
-|---|---|---|
-| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power | Runs at full speed on a PS5 (Radikal Bikers, Speed Up, Surf Planet). Ball kicks, link and force feedback not in yet. |
-| Gaelco C82 | Rolling Extreme | Runs at full speed on a PS5 (an old dump of `roe.ic17` with one bad bit is repaired on the fly). Its TMS320C82 runs through Odin's x86-64 code generation, given the PS5's executable memory (`cores/odin/ps5_exec_shim.h`). |
-| Gaelco PowerVR | ATV Track, Smashing Drive, Gaelco Football | In, not yet tried on a PS5: Odin's Vulkan drawing of the Neon 250 on the host's GPU, as the Hikaru's. Gaelco Football's balls and the woofer channel not in yet. |
-| SEGA Hikaru | Air Trix, Brave Firefighters, NASCAR, Planet Harriers, Star Wars Racer, Virtual-On Force | Runs at full speed (Air Trix). Odin's Vulkan renderer is in, not yet tried on the console ([`docs/HIKARU.md`](docs/HIKARU.md)). Needs the shared sets `hikaru` and `mie`. |
+> **No games are included.** You need your own ROM sets of games you own.
 
-The Gaelco 3D board draws its own picture on the CPU (576 × 432, as Odin does at 1x), so it needs nothing beyond
-what every Station app already has. The other boards need Odin's Vulkan renderer moved onto the Station's
-presenter, which is the larger job (see *Next steps*).
+## The games
 
-## Games
+| Board | Games |
+|---|---|
+| **Sega Hikaru** | Air Trix, Brave Firefighters, NASCAR Arcade, Planet Harriers, Star Wars Racer Arcade, Virtual-On Force |
+| **Gaelco 3D** | Radikal Bikers, Speed Up, Surf Planet, Football Power |
+| **Gaelco PowerVR** | ATV Track, Gaelco Football, Smashing Drive |
+| **Gaelco C82** | Rolling Extreme |
 
-Odin opens MAME sets: copy `<set>.zip` (for example `radikalb.zip`) to `/data/OdinStation/games/`. The Gaelco 3D
-games also need the boot program of their TMS320C31, `c31boot.bin`. Odin takes it from the game's own set when the
-set has it, and otherwise from a shared set (`tms320c31.zip`) in the games folder or the BIOS folder. Odin's game
-list (`odin-games.json`) comes with the app, so the sets are checked against the files and CRCs Odin expects.
+Each game's other versions (for example Speed Up 1.00 to 2.20, or Air Trix's original release) are in its version
+menu on the shelf, with the USA version first where there is one.
 
-### Controls (Gaelco 3D)
+## Highlights
+
+- **Vulkan on the PS5**: the Hikaru and PowerVR boards are drawn on the GPU with Odin's Vulkan renderer through RADV
+  (Mihawk-99's PS5 port of Mesa's AMD driver). The Gaelco 3D board draws its own picture. Output is 120 Hz with VRR,
+  paced to each board's own frame rate.
+- **A shelf instead of a ROM list**: one entry per game with its versions in a version menu, title screens, details,
+  the number of players, settings and translations.
+- **DualSense controls**: every game's buttons named and described on the game menu's Buttons page, where each can be
+  moved to another button for that game. Brave Firefighters' hose is aimed with the motion sensor (L3 re-centres
+  it), R1/L1 shift the gear levers of NASCAR Arcade and Speed Up, Virtual-On Force uses both sticks, and the football
+  games kick the ball with the right stick.
+- **Enable Test Menu** (game menu, off for every game at first): D-pad up presses the board's TEST button and D-pad
+  down its SERVICE button, for the operator menus.
+- **Screenshots**: the game menu's Screenshot keeps the game's picture as its title screen on the shelf, as its picture
+  in Details, or as a file.
+- **Force feedback** on the DualSense's motors: Brave Firefighters' nozzle, the wheel motors of NASCAR Arcade, Speed Up,
+  ATV Track, Smashing Drive and Rolling Extreme, the seat and platform motors, and Star Wars Racer's seat
+  (Settings > Controls > Vibration).
+- **Settings kept**: the operator settings the boards keep in their EEPROM (difficulty, coinage, high scores) are
+  saved for each game.
+
+## Also in the app
+
+- **Games on NFS shares**, listed beside the console's own, with a progress bar while a game is copied from the share,
+  as well as folders of your own on the console or a USB drive.
+- **Themes**: Asgard, Graphite, Neon Arcade, Sunset, Midnight (true black for OLED screens) and Silver.
+- **Button help**: as each game starts, its buttons show at the bottom left for a few seconds (Settings > Controls > Help when a game
+  starts).
+- **Reset and Quit to shelf ask first**: press Cross to go ahead, so a stray press loses nothing.
+
+## What you need
+
+- **A jailbroken PS5** with [etaHEN](https://github.com/etaHEN/etaHEN) or kstuff loaded.
+- **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, loaded at every boot: it puts OdinStation on the
+  home screen from `/data/homebrew/PPSA98649/`.
+- **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
+- **Your own ROM sets**, MAME's sets of the same names as Odin's game list.
+
+> **No ROMs or game pictures are included with OdinStation-PS5, and none will be provided.**
+
+## Getting started
+
+1. **Download** `OdinStation-PS5-v<version>.zip` from the [latest release](../../releases/latest) and extract it: it
+   holds the `PPSA98649` folder.
+2. **Install the app**: copy the `PPSA98649` folder to `/data/homebrew/` over FTP, then set its permissions to `777`
+   (in FileZilla: right-click the folder → *File permissions* → `777`, recurse into subdirectories). Without this, the
+   PS5 says *"Can't start the game or app"* (CE-107750-0).
+3. **Restart ShadowMountPlus** (or the console). OdinStation appears on the home screen.
+4. **Start OdinStation once.** It creates its folders in `/data/OdinStation/`.
+5. **Add your ROM sets** to `/data/OdinStation/games/`, zipped and named as MAME names them:
+   ```text
+   /data/OdinStation/games/airtrix.zip
+   /data/OdinStation/games/radikalb.zip
+   ```
+   The Hikaru games also need the board's shared sets, `hikaru.zip` and `mie.zip`, in the same folder (or in
+   `/data/OdinStation/bios/`). The Gaelco 3D games need `tms320c31.zip` when their own set doesn't hold `c31boot.bin`.
+6. **Restart OdinStation.** The shelf opens with your games. A game missing a file says which one.
+
+### Folders
+
+```text
+/data/homebrew/PPSA98649/     the app
+/data/OdinStation/
+├── games/                    your ROM sets
+├── bios/                     shared sets (hikaru.zip, mie.zip...), if not in games/
+├── saves/                    each game's kept settings and buttons, and the shaders it has built
+├── screenshots/              pictures saved from the game menu
+├── covers/, art/             title screens and Details pictures of your own
+├── cache/                    games copied from NFS shares while they play
+└── logs/                     the logs (send them with bug reports)
+```
+
+The first time a Hikaru game reaches a new stage, the GPU builds that stage's shaders, which can stutter for a moment.
+They're kept in `saves/odin-shaders/`, so the next time is smooth.
+
+## Controls
 
 | Pad | Cabinet |
 |---|---|
-| Select | Coin |
-| Start | Start |
-| Left stick | Handlebar, wheel or stick |
-| R2 / L2 | Accelerator / brake (analog when the game has a pedal) |
-| Cross, Circle, Square, Triangle, L1, R1 | Buttons 1 to 6 as Odin's game list names them (where the list gives a button its own pad input, that one instead) |
-| D-pad up, with **Enable Test Menu** on | TEST (operator menu) |
-| D-pad down, with **Enable Test Menu** on | SERVICE (the next item) |
+| Touchpad | Coin |
+| Options | Start |
+| Left stick | Handlebar, wheel, board or stick |
+| Right stick | The second stick (Virtual-On Force), the board's spin (Air Trix), the ball (the football games) |
+| R2 / L2 | Accelerator / brake |
+| Cross, Circle, Square, Triangle, L1, R1 | The game's buttons, named on the game menu's Buttons page |
+| L3 + R3, held | The game menu (Settings > Controls changes it) |
 
-**Enable Test Menu** in the game menu is off for every game at first and kept for each game: on, a press of D-pad up
-is TEST and a press of D-pad down is SERVICE; off, the D-pad presses neither.
+## Logs
 
-Football Power's ball kicks, the cabinet link, force feedback and the operator settings Odin keeps between runs aren't
-in yet.
+The logs are in `/data/OdinStation/logs/`: `OdinStation.log` for the last run and `OdinStation.old.log` for the one
+before. To fetch them over etaHEN's FTP server (replace the address with your PS5's):
+
+```bash
+for f in OdinStation.log OdinStation.old.log; do curl -sS --fail -o "$f" "ftp://192.168.1.10:2121/data/OdinStation/logs/$f"; done
+```
 
 ## Building
 
@@ -59,32 +136,25 @@ gh auth login                    # the build downloads the PS5's Vulkan driver w
 make SYSTEM=odin                 # dist/PPSA98649/ and dist/OdinStation-PS5-v<version>.zip
 ```
 
-- `tools/build-odin.sh` builds Odin's machine code and the core (`cores/odin/odin_libretro.cpp`) with the PS5's
-  clang for Zen 2, packs them into `build/odin-ps5/libodin.a` with only `odin_retro_*` exported, and copies Odin's
-  game list into the app's assets.
-- `tools/test-odin.sh` builds the same core for the PC and checks it, without a game (what it refuses) or with one:
+- `tools/build-odin.sh` builds Odin and the core (`cores/odin/odin_libretro.cpp`) with the PS5's clang for Zen 2,
+  packs them into `build/odin-ps5/libodin.a` with only `odin_retro_*` exported, and copies Odin's game list into the
+  app's assets.
+- `tools/test-odin.sh` builds the same core for the PC and checks it, without a game or with one:
   `tools/test-odin.sh ~/roms radikalb 1800` runs 30 s and writes the last frame to `build/odin-pc/radikalb.ppm`.
-- `make SYSTEM=odin APP_CORE=stub` builds the app with StubStation's test core instead.
+- `make SYSTEM=odin BETA=N` builds a beta, `X.Y.Z-betaN`.
 
-Title ID: PPSA98649. Data folder: `/data/OdinStation`.
+## Not done yet
 
-## Next steps
-
-1. **Finish checking the Gaelco 3D games** on the PS5: Surf Planet and Football Power, sound, save states, and the
-   pad mapping of each cabinet.
-2. **The rest of the Gaelco 3D cabinet**: Football Power's ball kicks (Odin's `BallKick`), the operator settings
-   Odin keeps in `kept.bin`, and force feedback for Speed Up.
-3. **Rolling Extreme** (Gaelco C82): try it on the PS5 (its speed rests on Odin's code generation working there).
-   It learns its handlebar's travel at each start: turn the left stick to both ends once. Its cabinet link and
-   handlebar motor aren't in yet.
-4. **The GPU boards** (Hikaru, then PowerVR): Odin's Vulkan renderer through the Station host's libretro Vulkan
-   interface ([`docs/HIKARU.md`](docs/HIKARU.md)). Hikaru also has to keep up with two SH-4s at 200 MHz on Zen 2,
-   which step 1 shows.
+- The cabinet link (two cabinets playing together).
+- The cabinets' volume buttons are left off on purpose.
 
 ## Credits and licences
 
 - [Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil, GPL-3.0-or-later (`third_party/odin`).
 - The Station interface: [SwanStationPS5](https://github.com/darkxex/SwanStationPS5) by AngelXex, reworked by
-  JJBurtenshaw; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and `systems/odin/THIRD-PARTY.txt`.
+  JJBurtenshaw as [StubStation-PS5](https://github.com/JJBurtenshaw/StubStation-PS5).
+- RADV (Mesa's Vulkan driver for AMD GPUs), ported to the PS5 by Mihawk-99.
+- Everything else, with its licence: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
+  `systems/odin/THIRD-PARTY.txt`.
 
 OdinStation is GPL-3.0-or-later. It plays no games by itself: use your own dumps of arcade boards you own.
