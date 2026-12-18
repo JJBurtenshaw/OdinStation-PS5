@@ -146,9 +146,33 @@ def main():
 
     big = Path(tempfile.mkdtemp()) / "background.png"
     back.save(big)
+    # an app with its own wide logo (assets/logo.png, drawn on the splash as it opens): the launch screen shows it,
+    # with the splash line (splash_line in station.txt) under it, over the background softened and darkened, as
+    # Supermodel's; and the same backdrop, without the logo, is the in-app splash's (assets/splash_bg.jpg)
+    wordmark = assets / "logo.png"
+    launch = big
+    if wordmark.exists() and back_source.exists():
+        soft = Image.blend(back.filter(ImageFilter.GaussianBlur(10)), Image.new("RGB", back.size, (6, 7, 12)), 0.5)
+        soft.resize((1920, 1080), Image.LANCZOS).save(assets / "splash_bg.jpg", quality=90)
+        card = soft.convert("RGBA")
+        wm = Image.open(wordmark).convert("RGBA")
+        ww = 2000
+        wm = wm.resize((ww, round(wm.height * ww / wm.width)), Image.LANCZOS)
+        top = 1080 - wm.height // 2 - 120
+        card.alpha_composite(wm, ((3840 - ww) // 2, top))
+        line = meta.get("splash_line", "")
+        if line:
+            f = ImageFont.truetype(str(ROOT / "assets" / "fonts" / "Montserrat-500.ttf"), 68)
+            l, t, r, b = f.getbbox(line)
+            ImageDraw.Draw(card).text(((3840 - (r - l)) / 2 - l, top + wm.height + 70 - t), line, font=f,
+                                      fill=(214, 218, 228))
+        launch = big.with_name("launch.png")
+        card.convert("RGB").save(launch)
     subprocess.run([sys.executable, str(ROOT / "tools" / "make_dds.py"), str(big), str(sce / "pic0.dds"),
-                    str(big), str(sce / "pic1.dds")], check=True)
+                    str(launch), str(sce / "pic1.dds")], check=True)
     big.unlink()
+    if launch != big:
+        launch.unlink()
     if system == "stub":
         for f in ("icon0.png", "pic0.dds", "pic1.dds"):
             shutil.copyfile(sce / f, ROOT / "sce_sys" / f)

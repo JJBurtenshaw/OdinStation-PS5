@@ -4409,11 +4409,15 @@ void shelf_screen(uint32_t pressed)
             {
                 int lw = 1, lh = 1;
                 plat_texture_size(logo, &lw, &lh);
-                const float h = fminf(fminf(plat_height() * 0.6f, 680.0f), plat_width() * 0.7f * lh / lw), w = h * lw / lh;
-                const float top = plat_height() * 0.5f - h * 0.5f - 40.0f + 12.0f * rise;
+                /* where the PS5's launch screen (pic1, tools/make-station-art.py) has it, so the one follows the
+                 * other without a jump: 52% of the width, centred 1/18 of the height above the middle, the line
+                 * under it in the same grey (no rise here) */
+                const float k = plat_height() / 1080.0f;
+                const float w = plat_width() * (2000.0f / 3840.0f), h = w * lh / lw;
+                const float top = plat_height() * 0.5f - 60.0f * k - h * 0.5f;
                 plat_draw_texture(logo, CENTER_X - w * 0.5f, top, w, h, argb_alpha(0xffffffffu, a), true);
-                text_draw(CENTER_X, top + h + 28, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_CENTER,
-                          tr(STATION_SPLASH_LINE));
+                text_draw(CENTER_X, top + h + 28.0f * k, 34.0f * k, FONT_REGULAR, argb_alpha(0xffd6dae4u, a),
+                          ALIGN_CENTER, tr(STATION_SPLASH_LINE));
             }
             else
             {

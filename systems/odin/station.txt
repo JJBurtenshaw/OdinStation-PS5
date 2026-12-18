@@ -6,3 +6,4 @@ credit1=OdinStation-PS5 by JJBurtenshaw
 credit2=the Station interface by AngelXex
 logo=odinstation-logo.png
 accent=#c9a227
+splash_line=Sega Hikaru & Gaelco 3D
