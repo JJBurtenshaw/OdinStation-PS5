@@ -4389,7 +4389,7 @@ void shelf_screen(uint32_t pressed)
                 plat_draw_texture(backdrop, 0, 0, plat_width(), plat_height(), argb_alpha(0xffffffffu, a), true);
             else
                 draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(TH_BG | 0xff000000u, a));
-            /* the app's wide logo (assets/logo.png, from Supermodel's build; its glow fades into the background), else its name */
+            /* the app's wide logo (assets/logo.png: Supermodel's from its build, OdinStation's own wordmark), else its name */
             static PlatTexture *logo;
             static bool logo_tried;
             if (!logo_tried)
