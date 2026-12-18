@@ -13,7 +13,7 @@
  * The PowerVR board (ATV Track, Smashing Drive, Gaelco Football) is drawn the same way (PmxBoard).
  *
  * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
- * Not yet: the cabinet link; force feedback.
+ * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). Not yet: the cabinet link.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -1065,6 +1065,18 @@ extern "C" int retro_odinstation_left_stick_analog(void)
 	return 0;
 }
 
+/* Whether the game has pedals (a gas or a brake on R2 / L2): Settings > Controls > Trigger effects, Automatic, firms
+ * the triggers up like pedals in those games (src/controls.c) */
+extern "C" int retro_odinstation_has_pedals(void)
+{
+	if (!running)
+		return 0;
+	for (const GameControl &control : running->game.controls)
+		if (control.player == 0 && (control.role == Role::ACCEL || control.role == Role::BRAKE))
+			return 1;
+	return 0;
+}
+
 /* An analog control's ADC channel, 0 to 0xFFFF, as Odin's ControlPanel::channel makes it from a gamepad: a stick
  * from its centre, a pedal from released, turned over when the control's low end is the axis's far one */
 uint16_t channel(const GameControl &control)
@@ -2003,6 +2015,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		for (GameControl &control : r->game.controls)
 			if (control.role == Role::STICK_X || control.role == Role::STICK2_X)
 				control.role = control.role == Role::STICK_X ? Role::STICK2_X : Role::STICK_X;
+	/* Star Wars Racer: both sticks are the levers, so BOOST goes on R2 and BRAKE on L2, where a finger is free (the
+	 * list has BOOST on Cross and BRAKE on R2) */
+	if (r->game.family() == "swracer")
+		for (GameControl &control : r->game.controls) {
+			if (control.id == "boost")
+				control.pad = { "righttrigger" };
+			else if (control.id == "brake")
+				control.pad = { "lefttrigger" };
+		}
 	buttons_load(r->game, saves);
 	if (r->game.machine == "hikaru") {
 		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines
