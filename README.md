@@ -54,6 +54,8 @@ menu on the shelf, with the USA version first where there is one.
 - **Games on NFS shares**, listed beside the console's own, with a progress bar while a game is copied from the share,
   as well as folders of your own on the console or a USB drive.
 - **Themes**: Asgard, Graphite, Neon Arcade, Sunset, Midnight (true black for OLED screens) and Silver.
+- **Trigger effects**: R2 and L2 firm up like pedals in the racing games, or give one feel in every game
+  (Settings > Controls > Trigger effects).
 - **Button help**: as each game starts, its buttons show at the bottom left for a few seconds (Settings > Controls > Help when a game
   starts).
 - **Reset and Quit to shelf ask first**: press Cross to go ahead, so a stray press loses nothing.
