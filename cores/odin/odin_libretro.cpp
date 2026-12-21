@@ -930,7 +930,8 @@ struct ButtonHelp {
 	const char *family, *name, *text;
 };
 constexpr ButtonHelp BUTTON_HELP[] = {
-	{ "airtrix", "", "Left stick: curve (lean the board). Right stick: spin (swing the board)." },
+	{ "airtrix", "", "Left stick: curve (lean the board). Right stick: spin (swing the board). If the board won't turn, "
+	                 "calibrate it once: Enable Test Menu, then the board's setting in GAME TEST MODE." },
 	{ "airtrix", "LEFT", "Select in the menus (the cabinet's left select button)." },
 	{ "airtrix", "RIGHT", "Select in the menus (the cabinet's right select button)." },
 	{ "airtrix", "UP", "Kick the board's front: kick off a lip to launch into a trick." },
