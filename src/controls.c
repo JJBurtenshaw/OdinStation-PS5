@@ -533,6 +533,10 @@ void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h)
 
 /* ---------------------------------------------------------------- each frame */
 
+#if defined(STATION_ODIN)
+int odin_retro_odinstation_has_pedals(void); /* the core: the game has a gas or a brake pedal */
+#endif
+
 /* Settings > Controls > Trigger effects: 2.. is one feel for both triggers in every game */
 static PlatTrigger trigger_feel(int choice)
 {
@@ -563,7 +567,11 @@ static void update_triggers(int port, const Settings *s)
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
         l2 = r2 = click;
     }
+#if defined(STATION_ODIN)
+    else if (s->trigger_effects == 1 && port == 0 && host_loaded() && odin_retro_odinstation_has_pedals())
+#else
     else if (s->trigger_effects == 1 && C.pedal && (C.special == 1 || s->racing_triggers))
+#endif
     {
         PlatTrigger pedal = {TRIGGER_FEEDBACK, {1, 5}};  /* firm from early on */
         PlatTrigger brake = {TRIGGER_FEEDBACK, {2, 6}};

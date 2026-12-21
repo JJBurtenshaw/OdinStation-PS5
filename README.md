@@ -100,6 +100,9 @@ menu on the shelf, with the USA version first where there is one.
 └── logs/                     the logs (send them with bug reports)
 ```
 
+Air Trix's board needs calibrating once before it turns: turn on Enable Test Menu in the game menu, press D-pad
+up, and run the board's setting in GAME TEST MODE, taking each stick to both ends. The game keeps it.
+
 The first time a Hikaru game reaches a new stage, the GPU builds that stage's shaders, which can stutter for a moment.
 They're kept in `saves/odin-shaders/`, so the next time is smooth.
 

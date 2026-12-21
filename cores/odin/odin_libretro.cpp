@@ -13,7 +13,7 @@
  * The PowerVR board (ATV Track, Smashing Drive, Gaelco Football) is drawn the same way (PmxBoard).
  *
  * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
- * Not yet: the cabinet link; force feedback.
+ * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). Not yet: the cabinet link.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -930,7 +930,8 @@ struct ButtonHelp {
 	const char *family, *name, *text;
 };
 constexpr ButtonHelp BUTTON_HELP[] = {
-	{ "airtrix", "", "Left stick: curve (lean the board). Right stick: spin (swing the board)." },
+	{ "airtrix", "", "Left stick: curve (lean the board). Right stick: spin (swing the board). If the board won't turn, "
+	                 "calibrate it once: Enable Test Menu, then the board's setting in GAME TEST MODE." },
 	{ "airtrix", "LEFT", "Select in the menus (the cabinet's left select button)." },
 	{ "airtrix", "RIGHT", "Select in the menus (the cabinet's right select button)." },
 	{ "airtrix", "UP", "Kick the board's front: kick off a lip to launch into a trick." },
@@ -1062,6 +1063,18 @@ extern "C" int retro_odinstation_left_stick_analog(void)
 				return 1;
 			default: break;
 			}
+	return 0;
+}
+
+/* Whether the game has pedals (a gas or a brake on R2 / L2): Settings > Controls > Trigger effects, Automatic, firms
+ * the triggers up like pedals in those games (src/controls.c) */
+extern "C" int retro_odinstation_has_pedals(void)
+{
+	if (!running)
+		return 0;
+	for (const GameControl &control : running->game.controls)
+		if (control.player == 0 && (control.role == Role::ACCEL || control.role == Role::BRAKE))
+			return 1;
 	return 0;
 }
 
@@ -2003,6 +2016,15 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		for (GameControl &control : r->game.controls)
 			if (control.role == Role::STICK_X || control.role == Role::STICK2_X)
 				control.role = control.role == Role::STICK_X ? Role::STICK2_X : Role::STICK_X;
+	/* Star Wars Racer: both sticks are the levers, so BOOST goes on R2 and BRAKE on L2, where a finger is free (the
+	 * list has BOOST on Cross and BRAKE on R2) */
+	if (r->game.family() == "swracer")
+		for (GameControl &control : r->game.controls) {
+			if (control.id == "boost")
+				control.pad = { "righttrigger" };
+			else if (control.id == "brake")
+				control.pad = { "lefttrigger" };
+		}
 	buttons_load(r->game, saves);
 	if (r->game.machine == "hikaru") {
 		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines

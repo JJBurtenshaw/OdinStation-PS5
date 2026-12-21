@@ -47,6 +47,12 @@ static const Row ODIN_VIBRATION[] = {
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(vibration), VIBRATIONS, 5, 0},
 };
 
+/* The adaptive triggers: Automatic firms them up like pedals in the games with a gas or a brake (the core says) */
+static const Row ODIN_TRIGGERS[] = {
+    {NULL, "Trigger effects", "The adaptive triggers. Automatic: {R2} firms up like a gas pedal and {L2} like a brake in the games with pedals (NASCAR Arcade, Speed Up and ATV Track). The others give {L2} and {R2} that feel in every game. Off: plain triggers.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), TRIGGER_FEELS, 6, 0},
+};
+
 static const Row ODIN_HELP[] = {
     {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, and, with the game's Enable Test Menu on, {Up} for the test menu and {Down} for service. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), ODIN_HELP_TIMES, 5, 0, NULL},
@@ -100,7 +106,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Vibration", ODIN_VIBRATION),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     SWAP(CONTROLS, "Players", ODIN_PLAYERS),
-    DROP(CONTROLS, "Trigger effects"),
+    SWAP(CONTROLS, "Trigger effects", ODIN_TRIGGERS),
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
