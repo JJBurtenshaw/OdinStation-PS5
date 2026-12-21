@@ -16,6 +16,13 @@ Based on [Odin](https://github.com/Tovarichtch/Odin) by Réda Chérif-Touil, and
 
 > **No games are included.** You need your own ROM sets of games you own.
 
+<p align="center">
+  <img src="docs/images/shelf.jpg" width="49%" alt="The game shelf, with Planet Harriers in front">
+  <img src="docs/images/details.jpg" width="49%" alt="A game's details: Smashing Drive">
+  <img src="docs/images/game-menu.jpg" width="49%" alt="The in-game menu in Brave Firefighters">
+  <img src="docs/images/gameplay.jpg" width="49%" alt="Planet Harriers running on a PS5">
+</p>
+
 ## The games
 
 | Board | Games |
