@@ -23,6 +23,9 @@ boards, drawn with Vulkan and opening on a shelf of the games' title screens.
 - **Button help** at the bottom left as each game starts (Settings > Controls > Help when a game starts)
 - **Force feedback** on the DualSense's motors, from the cabinets' wheel, seat, platform and nozzle motors
   (Settings > Controls > Vibration)
+- **Trigger effects**: R2 and L2 firm up like pedals in NASCAR Arcade, Speed Up and ATV Track (Settings > Controls >
+  Trigger effects), or one feel in every game
+- **Air Trix**: calibrate the board once in GAME TEST MODE (the Buttons page says how)
 - **Operator settings kept**: each board's EEPROM (difficulty, coinage, high scores) is saved for each game
 
 Not in yet: the cabinet link.
