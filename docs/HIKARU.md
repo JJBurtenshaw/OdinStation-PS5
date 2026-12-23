@@ -46,8 +46,8 @@ step for little more.
   card with `vk::Context::make_on`, which `cores/odin/patches/vk-common-host-device.patch` adds to Odin's
   `vk_common.cpp` (and builds that file without SDL). The host keeps the device; the core never destroys it.
 - `LibretroGraphics` is the `HostGraphics` the renderer is made with: only `make_drawing` does anything.
-- Each frame: `begin_frame`, the board's frame, `take_frame` and `draw_frame` at 640 x 480, then the card's window
-  image is made readable, the commands sent, and the image handed over with `set_image`.
+- Each frame: `begin_frame`, the board's frame, `take_frame` and `draw_frame` at 640 x 480 times the internal
+  resolution (`Look`), then the card's window image is made readable, the commands sent, and the image handed over with `set_image`.
 - `tools/build-odin.sh` compiles the renderer, its Vulkan half and the shaders (glslangValidator, as Odin's CMake
   does); Odin's lists of each game's mesh programs go to the app's assets, and the programs are made ready before
   the game starts. The pipeline cache is kept in `saves/odin-programs`.

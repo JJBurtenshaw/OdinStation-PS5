@@ -111,6 +111,7 @@ void plat_upload_game(const void *pixels, int width, int height, size_t pitch, i
                       int upscale, int filter);
 /* The core rendered this frame on the GPU (v2): the screen draws it. */
 void plat_upload_game_gpu(int width, int height);
+void plat_game_lines(int lines); /* the machine's own picture's, below the GPU's at a higher internal resolution; 0: by its height */
 /* After loading the core/resume state, before the first gameplay frame. */
 void plat_prepare_game(const Settings *settings);
 void plat_draw_game(const Settings *settings, float display_aspect, uint8_t dim);

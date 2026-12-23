@@ -39,6 +39,17 @@ static const Row ODIN_LAUNCH[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(cart_animation), OFF_ON, 2, 0, NULL},
 };
 
+/* The core's Look (odin_internal_resolution, odin_flat_2d) */
+static const char *const ODIN_SCALES[] = {"Native", "2x (1280 x 960)", "3x (1920 x 1440)", "4x (2560 x 1920)"};
+static const char *const ODIN_FLATS[] = {"Sharp", "Aligned", "Original"};
+
+static const Row ODIN_RESOLUTION[] = {
+    {NULL, "Internal resolution", "Draws the 3D at 2, 3 or 4 times the board's resolution: sharper polygons and smoother edges, for more work on the GPU. If a game slows down, lower it. It works at once, but the Gaelco 3D games and Rolling Extreme started at Native change the next time they start.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(odin_res), ODIN_SCALES, 4, 1},
+    {NULL, "2D pictures", "With Internal resolution at 2x or more, how flat pictures (scores, text, the game's own menus) are drawn. Sharp: as finely as the 3D. If thin lines show between their pieces, try Aligned (their corners on the board's own pixels) or Original (as the board draws them).",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(odin_flat), ODIN_FLATS, 3, 0},
+};
+
 static const char *const ODIN_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
 /* Force feedback (the core's Rumble): what shakes the controller in Odin's games */
@@ -96,7 +107,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(DISPLAY, "BFI intensity"),
     /* Graphics: SwanStation's renderer and its enhancements; Upscale (CPU) stays */
     DROP(GRAPHICS, "Renderer"),
-    DROP(GRAPHICS, "Internal resolution"),
+    SWAP(GRAPHICS, "Internal resolution", ODIN_RESOLUTION),
     DROP(GRAPHICS, "Precise geometry (PGXP)"),
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),

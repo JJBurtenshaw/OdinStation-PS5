@@ -296,6 +296,7 @@ int odin_retro_odinstation_button_get(int index);
 void odin_retro_odinstation_button_set(int index, int choice);
 void odin_retro_odinstation_buttons_reset(void);
 int odin_retro_odinstation_left_stick_analog(void);
+int odin_retro_odinstation_lines(void); /* the board's own picture's, whatever the internal resolution */
 
 int embedded_buttons_count(void)
 {
@@ -2281,6 +2282,9 @@ void app_draw_game(uint8_t dim)
     host_stereo_view(app.global.vr_enabled ? 0 : app.settings.vb_view);
 #endif
     const void *pixels = host_frame(&w, &h, &pitch, &fmt, &fresh);
+#if defined(STATION_ODIN)
+    plat_game_lines(odin_retro_odinstation_lines());
+#endif
     if (pixels && fresh)
         plat_upload_game(pixels, w, h, pitch, fmt, app.settings.upscale, app.settings.upscale_filter);
     else if (!pixels && fresh && w > 0)
