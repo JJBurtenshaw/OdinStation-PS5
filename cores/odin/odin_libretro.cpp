@@ -489,9 +489,12 @@ struct Rumble {
 	unsigned wheel_move = 0;
 	std::array<std::array<uint16_t, 2>, 2> sent{};
 	bool any = false;
+	unsigned percent = 100; /* how much of the shake reaches the pad, before the host's own setting (Vibration) */
 
 	void start(const Game &game)
 	{
+		/* ATV Track's platform and wheel motors: half, all of it being too strong on the DualSense */
+		percent = game.family() == "atvtrack" ? 50 : 100;
 		outputs = game.outputs;
 		option_vibration = game.option_vibration;
 		wheel_motor = game.wheel_motor;
@@ -512,6 +515,8 @@ struct Rumble {
 	}
 	void set(unsigned port, uint16_t heavy, uint16_t light)
 	{
+		heavy = static_cast<uint16_t>(heavy * percent / 100);
+		light = static_cast<uint16_t>(light * percent / 100);
 		/* a shake that lasts is sent again each frame: the host's motors stop by themselves 2 s after the last
 		 * word (plat_rumble), so the game menu stills them */
 		if (!rumble_if.set_rumble_state || (sent[port][0] == heavy && sent[port][1] == light && !heavy && !light))

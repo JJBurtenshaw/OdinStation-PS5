@@ -559,6 +559,36 @@ template <class Make> void check_cpu_board(const char *name, Make make, int line
 
 } // namespace
 
+/* ATV Track's platform at full: half of what another game's sends to the pad */
+void check_rumble()
+{
+	static uint16_t strong;
+	const auto felt = [](const char *set) {
+		Game game;
+		game.name = set;
+		odin::GameOutput output{};
+		output.output = 19;
+		output.role = odin::GameOutput::Role::RUMBLE;
+		game.outputs.push_back(output);
+		Rumble rumble;
+		rumble.start(game);
+		const std::array<uint8_t, 3> outputs{ 0, 0, 0x20 };
+		std::array<uint8_t, 20> levels{};
+		levels[18] = 255;
+		strong = 0;
+		rumble.frame({ outputs, levels, std::nullopt, std::nullopt, {} }, 32768);
+		return strong;
+	};
+	rumble_if.set_rumble_state = [](unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
+		if (port == 0 && effect == RETRO_RUMBLE_STRONG)
+			strong = strength;
+		return true;
+	};
+	const unsigned other = felt("smashdrv"), atv = felt("atvtrack");
+	CHECK(other == 0xC000 && atv == 0x6000, "the vibration: %X, ATV Track's %X", other, atv);
+	rumble_if = {};
+}
+
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -569,6 +599,7 @@ int main(int argc, char **argv)
 	retro_set_audio_sample_batch([](const int16_t *, size_t frames) { return frames; });
 	retro_set_input_poll([] {});
 	retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
+	check_rumble();
 	make_card();
 	vk_context_reset();
 	CHECK(gpu_clock.pool != VK_NULL_HANDLE, "no clock on the card");
