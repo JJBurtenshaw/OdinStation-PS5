@@ -59,7 +59,8 @@
 #ifndef STATION_SAVE_SUFFIX
 #define STATION_SAVE_SUFFIX "_1.mcd" /* SwanStationPS5's memory card */
 #endif
-#define SwanStationPS5_NO_UPDATES 1 /* SwanStationPS5's releases would replace it: see update.c */
+/* Updates come from the app's own GitHub releases (src/update.h: UPDATE_REPO); a profile can define
+ * SwanStationPS5_NO_UPDATES to have none */
 /* the shelf's tag for a game without a serial: none for a system whose games have none (TurboStation) */
 #if defined(STATION_NAME_REGIONS)
 #define STATION_NO_SERIAL_TAG ""
@@ -134,7 +135,7 @@ typedef struct
     bool smooth;      /* bilinear for the final scale to the screen */
     int renderer;     /* SwanStation: 0 Vulkan (the GPU), 1 Software (the CPU) */
     int internal_res; /* the core's scale, 1..16 (1 native) */
-    int odin_res;     /* OdinStation: the 3D's scale, 1..4 (1 native); its own, as internal_res was saved as 9 by 1.0.0 */
+    int odin_res;     /* OdinStation: the 3D's scale, 0 Automatic (by the screen), 1..4 (1 native); its own, as internal_res was saved as 9 by 1.0.0 */
     int odin_flat;    /* OdinStation: its 2D above 1x: 0 as sharp as the 3D, 1 on the board's pixels, 2 as the board */
     int upscale;      /* 1..4: prescale before the final scale */
     int upscale_filter; /* enum UpscaleFilter */

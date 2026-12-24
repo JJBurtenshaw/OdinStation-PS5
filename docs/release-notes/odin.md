@@ -1,11 +1,20 @@
 ## 1.1.0
 
 - **Internal resolution** (Settings > Display, and for each game): the 3D drawn at 2, 3 or 4 times the board's
-  resolution, 1280 x 960, 1920 x 1440 or 2560 x 1920, for all 14 games. Native, as in 1.0.0, is the standard one. It
-  changes at once in the Hikaru and PowerVR games; the Gaelco 3D games and Rolling Extreme started at Native change
-  the next time they start
+  resolution, 1280 x 960, 1920 x 1440 or 2560 x 1920, for all 14 games. Automatic, the standard one, goes
+  by the screen: 4x on 4K, 3x on 1440p, 2x on 1080p. It changes at once in the Hikaru and PowerVR games; the Gaelco 3D
+  games and Rolling Extreme started at Native change the next time they start
 - **2D pictures** (Settings > Display): how scores, text and the games' own menus are drawn above Native. Sharp is as
   fine as the 3D; Aligned and Original close the thin lines that can show between their pieces
+- **Updates from inside the app**: OdinStation looks for its own new releases on GitHub as it starts, and says so
+  on the shelf. Settings > About installs one when you ask, or turns the look off. 1.0.0 can't, so this version is the last one to copy over by hand
+- **Brave Firefighters for two**: player 2 aims their own nozzle by tilting their controller, with a crosshair in
+  another colour; L3 re-centres each player's own
+- **The triggers rest until they're first pressed**: the gas and the brake could read as half down from a game's start
+- **Deleting a game's pictures**: on the shelf, Details, then Square: Triangle twice deletes the picture chosen, or, on
+  Automatic, all of the game's downloaded ones
+- **The game menu** shows the game's picture after a Reset too
+- "Restart after a game" is gone from the settings: no game needs it
 - **Scanlines and integer scaling** go by the board's own lines at every internal resolution
 - **ATV Track's vibration** is half as strong as in 1.0.0 (Settings > Controls > Vibration still lowers it further)
 - **Less work a frame** in the Hikaru games: a check of each frame meant only for debugging is off

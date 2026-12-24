@@ -5544,7 +5544,7 @@ int main(int argc, char **argv)
         gamedb_start(); /* DuckStation's game database, downloaded once */
     }
     remote_update(app.global.remote && !app.storage_error[0]);
-#if !SwanStationPS5_STATION /* SwanStationPS5's releases: YmirStation has none of its own to look for yet */
+#if !SwanStationPS5_STATION || defined(STATION_ODIN) /* OdinStation: its own releases (src/update.h); the other Station apps don't look */
     if (app.global.update_check && !app.storage_error[0])
         update_check();
 #endif
@@ -5626,8 +5626,15 @@ resume:;
         if (!auto_update_tried && update_state() == UPDATE_AVAILABLE && now - opened >= 1000000)
         {
             auto_update_tried = true;
+#if defined(STATION_ODIN)
+            /* only told: it is installed from Settings > About, as the first start's setup promises */
+            char found[200];
+            snprintf(found, sizeof(found), tr(SwanStationPS5_TITLE " %s is out: install it in Settings > About"), update_version());
+            app_toast_for(found, 5.0f);
+#else
             app_toast_for("An update is available and will be installed on your next restart.", 4.0f);
             update_install();
+#endif
         }
 
         uint64_t part_t = plat_ticks_us();

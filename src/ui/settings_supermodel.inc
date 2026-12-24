@@ -39,7 +39,6 @@ static const StationSwap STATION_SWAPS[] = {
 #endif
     DROP(LIBRARY, "Ask when a disc is put in"),
     DROP(LIBRARY, "Install to external memory"),
-    DROP(LIBRARY, "Restart after a game"),
     DROP(LIBRARY, "Load whole disc into memory"),
     DROP(LIBRARY, "Keep disc copies on the console"),
     DROP(SYSTEM, "Start BIOS"),
@@ -53,7 +52,6 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(SYSTEM, "Auto-save"),
     DROP(SYSTEM, "Ask when a disc is put in"),
     DROP(SYSTEM, "Install to external memory"),
-    DROP(SYSTEM, "Restart after a game"),
     DROP(SYSTEM, "Load whole disc into memory"),
     DROP(SYSTEM, "Keep disc copies on the console"),
     DROP(SYSTEM, "Unlock /data with etaHEN"),

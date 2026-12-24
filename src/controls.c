@@ -206,12 +206,15 @@ static char playing_codes[20]; /* the game playing's (controls_start) */
 static int saturn_pad_from(int player, const char *codes, const Settings *s)
 {
     const int choice = player == 0 ? s->saturn_pad1 : player == 1 ? s->saturn_pad2 : 1;
-    if (choice > 0) /* chosen: the settings' order, Automatic first (player 2 has no gun) */
-        return player == 1 && choice == 3 ? SATURN_ARCADE_RACER : player == 1 && choice == 4 ? SATURN_NO_PAD : choice - 1;
-    /* Automatic: a gun game gets the gun (player 1), a game that takes the 3D Control Pad ('E', the "multi
+    if (choice > 0) /* chosen: the settings' order, Automatic first (player 2's list: its Virtua Gun last) */
+        return player == 1 && choice == 3   ? SATURN_ARCADE_RACER
+               : player == 1 && choice == 4 ? SATURN_NO_PAD
+               : player == 1 && choice == 5 ? SATURN_VIRTUA_GUN
+                                            : choice - 1;
+    /* Automatic: a gun game gets the gun (both players: player 2's while a second controller is connected), a game that takes the 3D Control Pad ('E', the "multi
      * controller") gets it, the others the Control Pad. 'A' is the Mission Stick, which isn't the 3D Control Pad: a
      * game made for the stick and the pad only (Blast Chamber, "JAT") doesn't see the 3D Control Pad at all. */
-    if (player == 0 && strchr(codes, 'G'))
+    if (strchr(codes, 'G'))
         return SATURN_VIRTUA_GUN;
     if (strchr(codes, 'E'))
         return SATURN_3D_PAD;
@@ -233,6 +236,24 @@ bool controls_saturn_pad2_automatic(const Settings *s)
     return s->saturn_pad2 == 0;
 }
 #endif
+
+bool controls_gun2_for(const Game *g, const Settings *s)
+{
+#if defined(STATION_SNES) || defined(STATION_MD)
+    /* CycleStation, MegaStation: Konami's Justifiers come as a pair (Lethal Enforcers I and II): the second, the pink
+     * one, aimed by player 2's controller (cores/bsnes/patches/0010, cores/blastem/patches/0016) */
+    return controls_gun_for(g, s) == 2;
+#elif defined(SwanStationPS5_CORE_YMIR)
+    /* YmirStation: a Virtua Gun in port 2 too (Settings > Controls > Player 2 controller, or Automatic for a gun game) */
+    return controls_gun_for(g, s) && controls_saturn_pad_for(1, g, s) == SATURN_VIRTUA_GUN;
+#elif defined(STATION_ODIN)
+    /* OdinStation: Brave Firefighters' second nozzle, aimed by player 2's controller */
+    return controls_gun_for(g, s) != 0;
+#else
+    (void)g, (void)s;
+    return false;
+#endif
+}
 
 int controls_gun_for(const Game *g, const Settings *s)
 {
@@ -312,11 +333,16 @@ static struct
     int special;       /* 1 NeGcon (analog gas and brake), 2 a mouse on the touchpad */
     bool was_touching;
     uint16_t last_x, last_y;
-    bool centred;      /* centre holds the orientation that aims at the middle */
-    float centre[4];
-    float x, y;        /* the aim, -1..1 across the picture */
-    bool offscreen;
-    uint32_t prev;     /* player 1's buttons last frame */
+    int guns;          /* the players holding a gun: 1 (player 1), or 2 (players 1 and 2, controls_gun2_for) */
+    struct
+    {
+        bool centred;  /* centre holds the orientation that aims at the middle */
+        float centre[4];
+        float x, y;    /* the aim, -1..1 across the picture */
+        bool offscreen;
+        bool held;     /* the player's controller is connected (no crosshair for a gun no one holds) */
+        uint32_t prev; /* the player's buttons last frame */
+    } aim[2];          /* each gun's, player 1's and player 2's */
 } C;
 
 void controls_start(const Game *g, const Settings *s)
@@ -326,6 +352,7 @@ void controls_start(const Game *g, const Settings *s)
     str_copy(playing_codes, sizeof(playing_codes), saturn_codes(g));
 #endif
     C.gun = controls_gun_for(g, s);
+    C.guns = C.gun ? (controls_gun2_for(g, s) ? 2 : 1) : 0;
     int kind = controls_kind(g);
     C.racing = (kind & KIND_RACING) != 0;
     C.pedal = (kind & (KIND_RACING | KIND_PEDAL)) != 0;
@@ -333,8 +360,8 @@ void controls_start(const Game *g, const Settings *s)
     plat_pad_motion(C.gun != 0);
     plat_pad_touch(C.special == 2);
     if (C.gun || C.pedal)
-        SwanStationPS5_log("controls: %s%s", C.gun ? (C.gun == 1 ? STATION_GUN_NAME " " : STATION_GUN2_NAME " ") : "",
-                  C.racing ? "racing" : C.pedal ? "pedal" : "");
+        SwanStationPS5_log("controls: %s%s%s", C.gun ? (C.gun == 1 ? STATION_GUN_NAME " " : STATION_GUN2_NAME " ") : "",
+                  C.guns == 2 ? "(two: players 1 and 2) " : "", C.racing ? "racing" : C.pedal ? "pedal" : "");
 }
 
 void controls_stop(void)
@@ -364,8 +391,11 @@ bool controls_gun_active(void)
 
 void controls_recenter(void)
 {
-    C.centred = false;
-    C.x = C.y = 0;
+    for (int i = 0; i < 2; ++i)
+    {
+        C.aim[i].centred = false;
+        C.aim[i].x = C.aim[i].y = 0;
+    }
 }
 
 /* ---------------------------------------------------------------- sticks */
@@ -411,9 +441,9 @@ static void quat_mul(const float a[4], const float b[4], float out[4])
 
 /* Where the controller points, relative to the centre: the motion sensor's
  * axes are x right, y up, z towards the player, so it points along -z. */
-static void aim_from_motion(const float q[4], float *ax, float *ay)
+static void aim_from_motion(const float centre[4], const float q[4], float *ax, float *ay)
 {
-    float inv[4] = {-C.centre[0], -C.centre[1], -C.centre[2], C.centre[3]}, r[4];
+    float inv[4] = {-centre[0], -centre[1], -centre[2], centre[3]}, r[4];
     quat_mul(inv, q, r);
     /* v = r * (0, 0, -1) * conj(r) */
     float x = r[0], y = r[1], z = r[2], w = r[3];
@@ -427,31 +457,36 @@ static void aim_from_motion(const float q[4], float *ax, float *ay)
     *ay = -pitch / pitch_range;
 }
 
-static void update_gun(PadState *p, float dt)
+/* player `player`'s gun (0 or 1), aimed by that player's controller; R3 (OdinStation: L3) re-centres it */
+static void update_gun(PadState *p, float dt, int player)
 {
-    uint32_t newly = p->buttons & ~C.prev;
-    C.prev = p->buttons;
+#define A C.aim[player]
+    uint32_t newly = p->buttons & ~A.prev;
+    A.prev = p->buttons;
 #if defined(STATION_ODIN)
     if (newly & BIT(BTN_L3)) /* OdinStation: L3 re-centres the crosshair (R3 is the game menu's, with L3) */
 #else
     if (newly & BIT(BTN_R3))
 #endif
-        controls_recenter();
+    {
+        A.centred = false;
+        A.x = A.y = 0;
+    }
     float tx, ty;
     if (p->motion)
     {
-        if (!C.centred)
+        if (!A.centred)
         {
-            memcpy(C.centre, p->quat, sizeof(C.centre));
-            C.centred = true;
+            memcpy(A.centre, p->quat, sizeof(A.centre));
+            A.centred = true;
         }
-        aim_from_motion(p->quat, &tx, &ty);
+        aim_from_motion(A.centre, p->quat, &tx, &ty);
         /* a little smoothing against the sensor's jitter */
         float k = dt * 40.0f;
         if (k > 1.0f)
             k = 1.0f;
-        C.x += (tx - C.x) * k;
-        C.y += (ty - C.y) * k;
+        A.x += (tx - A.x) * k;
+        A.y += (ty - A.y) * k;
     }
     else
     {
@@ -461,31 +496,33 @@ static void update_gun(PadState *p, float dt)
             sx = 0;
         if (fabsf(sy) < 0.15f)
             sy = 0;
-        C.x += sx * dt * 1.6f;
-        C.y += sy * dt * 1.6f;
-        C.x = C.x < -1.0f ? -1.0f : C.x > 1.0f ? 1.0f : C.x;
-        C.y = C.y < -1.0f ? -1.0f : C.y > 1.0f ? 1.0f : C.y;
+        A.x += sx * dt * 1.6f;
+        A.y += sy * dt * 1.6f;
+        A.x = A.x < -1.0f ? -1.0f : A.x > 1.0f ? 1.0f : A.x;
+        A.y = A.y < -1.0f ? -1.0f : A.y > 1.0f ? 1.0f : A.y;
     }
-    C.offscreen = fabsf(C.x) > 1.0f || fabsf(C.y) > 1.0f;
-    p->gun_x = clamp16(C.x * 32767.0f);
+    A.offscreen = fabsf(A.x) > 1.0f || fabsf(A.y) > 1.0f;
+    p->gun_x = clamp16(A.x * 32767.0f);
     const float crop = plat_game_crop();
-    p->gun_y = clamp16(((crop + (C.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
+    p->gun_y = clamp16(((crop + (A.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
 #if defined(STATION_ODIN)
-    p->gun_offscreen = C.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
+    p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
 #else
-    p->gun_offscreen = C.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
+    p->gun_offscreen = A.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
 #endif
+#undef A
 }
 
 /* ---------------------------------------------------------------- the crosshair */
 
-void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h)
+/* one gun's: player 2's in the next colour along, so the two are told apart */
+static void draw_one_crosshair(const Settings *s, int player, int x, int y, int w, int h)
 {
-    if (!C.gun || C.offscreen || s->crosshair <= 0 || w <= 0 || h <= 0)
+    if (C.aim[player].offscreen || !C.aim[player].held)
         return;
     static const uint32_t colours[] = {0xfff4f4f4u, 0xffff3b30u, 0xff34d058u, 0xffffd60au, 0xff3ad6ffu, 0xffff4fd8u};
-    const uint32_t ink = colours[(unsigned)s->crosshair_colour % 6], edge = 0xb0000000u;
-    const float cx = x + (C.x + 1.0f) * 0.5f * w, cy = y + (C.y + 1.0f) * 0.5f * h;
+    const uint32_t ink = colours[((unsigned)s->crosshair_colour + (unsigned)player) % 6], edge = 0xb0000000u;
+    const float cx = x + (C.aim[player].x + 1.0f) * 0.5f * w, cy = y + (C.aim[player].y + 1.0f) * 0.5f * h;
     const float r = h * (s->crosshair_size == 0 ? 0.022f : s->crosshair_size == 2 ? 0.05f : 0.033f);
     const float t = fmaxf(h / 360.0f, 2.0f); /* the line: a little over a game pixel */
     /* each mark twice: a dark edge under it, so it shows on any picture */
@@ -531,6 +568,14 @@ void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h)
     }
 }
 
+void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h)
+{
+    if (!C.gun || s->crosshair <= 0 || w <= 0 || h <= 0)
+        return;
+    for (int i = 0; i < C.guns; ++i)
+        draw_one_crosshair(s, i, x, y, w, h);
+}
+
 /* ---------------------------------------------------------------- each frame */
 
 #if defined(STATION_ODIN)
@@ -562,7 +607,7 @@ static void update_triggers(int port, const Settings *s)
     }
     else if (s->trigger_effects >= 2)
         l2 = r2 = trigger_feel(s->trigger_effects);
-    else if (s->trigger_effects == 1 && C.gun && port == 0)
+    else if (s->trigger_effects == 1 && C.gun && port < C.guns)
     {
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
         l2 = r2 = click;
@@ -586,12 +631,14 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
     {
         PadState *p = &pads[i];
+        if (i < 2)
+            C.aim[i].held = p->connected;
         if (!p->connected)
             continue;
         shape_stick(&p->lx, &p->ly, s->stick_deadzone, s->stick_response);
         shape_stick(&p->rx, &p->ry, s->stick_deadzone, s->stick_response);
         /* in every game when it's on; with a NeGcon the triggers are analog already: no digital remap */
-        if (s->racing_triggers && C.special != 1 && !(C.gun && i == 0))
+        if (s->racing_triggers && C.special != 1 && !(C.gun && i < C.guns))
         {
             /* a swap: R2 presses Cross and Cross presses R2, L2 and Square the same */
             uint32_t b = p->buttons, swapped = b & ~(BIT(BTN_R2) | BIT(BTN_CROSS) | BIT(BTN_L2) | BIT(BTN_SQUARE));
@@ -599,8 +646,8 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
             swapped |= (b & BIT(BTN_L2) ? BIT(BTN_SQUARE) : 0) | (b & BIT(BTN_SQUARE) ? BIT(BTN_L2) : 0);
             p->buttons = swapped;
         }
-        if (C.gun && i == 0)
-            update_gun(p, dt);
+        if (C.gun && i < C.guns)
+            update_gun(p, dt, i);
         if (C.special == 2 && i == 0)
         {
             /* the touchpad moves the pointer by how far the finger slid; the

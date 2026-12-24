@@ -43,12 +43,12 @@ menu on the shelf, with the USA version first where there is one.
   (Mihawk-99's PS5 port of Mesa's AMD driver). The Gaelco 3D board draws its own picture at its own resolution. Output is 120 Hz with VRR,
   paced to each board's own frame rate.
 - **Internal resolution** (Settings > Display, and for each game): the 3D at 2, 3 or 4 times the boards' resolution, up
-  to 2560 x 1920.
+  to 2560 x 1920. Automatic picks by the screen: 4x on 4K, 3x on 1440p, 2x on 1080p.
 - **A shelf instead of a ROM list**: one entry per game with its versions in a version menu, title screens, details,
   the number of players, settings and translations.
 - **DualSense controls**: every game's buttons named and described on the game menu's Buttons page, where each can be
   moved to another button for that game. Brave Firefighters' hose is aimed with the motion sensor (L3 re-centres
-  it), R1/L1 shift the gear levers of NASCAR Arcade and Speed Up, Virtual-On Force uses both sticks, and the football
+  it), each player's with their own controller, R1/L1 shift the gear levers of NASCAR Arcade and Speed Up, Virtual-On Force uses both sticks, and the football
   games kick the ball with the right stick.
 - **Enable Test Menu** (game menu, off for every game at first): D-pad up presses the board's TEST button and D-pad
   down its SERVICE button, for the operator menus.
@@ -69,6 +69,7 @@ menu on the shelf, with the USA version first where there is one.
   (Settings > Controls > Trigger effects).
 - **Button help**: as each game starts, its buttons show at the bottom left for a few seconds (Settings > Controls > Help when a game
   starts).
+- **Updates**: OdinStation finds its new releases here as it starts, and Settings > About installs them (from 1.1.0 on).
 - **Reset and Quit to shelf ask first**: press Cross to go ahead, so a stray press loses nothing.
 
 ## What you need

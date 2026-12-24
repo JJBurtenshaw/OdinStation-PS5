@@ -233,6 +233,11 @@ double vkp_display_hz(void)
     return embed_display_hz();
 }
 
+int vkp_screen_height(void)
+{
+    return 0;
+}
+
 bool vkp_set_mode(int width, int height, char *error, size_t size)
 {
     (void)width, (void)height;

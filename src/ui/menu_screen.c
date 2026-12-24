@@ -856,6 +856,10 @@ void menu_screen(uint32_t pressed)
 
     /* the game: cover, title, serial, achievements */
     const Game *g = app.game;
+    /* A game started straight from launch (Reset and loading a state restart the app into it) never passed the shelf,
+     * which is what asks for the covers: ask for this one here */
+    if (g && !covers_get(app.game_index))
+        covers_update(app.game_index);
     PlatTexture *cover = g ? shelf_cover_or_none(app.game_index) : NULL;
     float cx = px + 48, cy = 56;
     if (cover)

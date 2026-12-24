@@ -22,6 +22,9 @@ enum GameKind
 int controls_kind(const Game *g);
 /* The light gun a game gets with these settings: 0 none, 1 GunCon, 2 Justifier. */
 int controls_gun_for(const Game *g, const Settings *s);
+/* Whether player 2 holds a gun too (with player 1's: controls_gun_for), aimed by the second controller: the Justifiers'
+ * pair, a second Virtua Gun (YmirStation), Brave Firefighters' second nozzle (OdinStation) */
+bool controls_gun2_for(const Game *g, const Settings *s);
 
 /* YmirStation: the Saturn controller connected in port `player` (0 or 1): the one chosen in Settings > Controls, or
  * for Automatic the one the game's disc says it works with; for the game playing (as of controls_start), or for `g` */

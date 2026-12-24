@@ -55,7 +55,10 @@ NetResult net_download(const char *url, const char *dest)
     curl_easy_setopt(easy, CURLOPT_URL, url);
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(easy, CURLOPT_TIMEOUT, 25L);
+    /* given up when it stalls, not after 25 s in all: an update's zip is 30 MB (src/update.c) */
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 25L);
+    curl_easy_setopt(easy, CURLOPT_TIMEOUT, 900L);
     curl_easy_setopt(easy, CURLOPT_USERAGENT, SwanStationPS5_NAME "/" SwanStationPS5_VERSION);
     curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(easy, CURLOPT_WRITEDATA, f);

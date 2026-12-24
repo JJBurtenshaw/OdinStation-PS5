@@ -2438,6 +2438,7 @@ static struct
     char online[PICK_ONLINE][200];
     char query[96];
     int found; /* box art names listed for it (-1: no list to search) */
+    int confirm; /* the row Triangle was pressed on once (-1: none): pressed again there, it deletes */
     uint8_t *origin; /* each file's PICK_* (where the picture came from, beside its storage) */
 } P;
 
@@ -2601,6 +2602,7 @@ static void picker_open(int game)
     P.preview_for = -1;
     P.files[0][0] = '\0';
     P.query[0] = '\0';
+    P.confirm = -1;
     P.online_row = net_available();
     if (P.online_row)
     {
@@ -2645,6 +2647,51 @@ static void picker_open(int game)
             fclose(f);
             P.origin[P.count++] = PICK_DOWNLOADED;
         }
+    }
+    /* the pictures kept for it on the console: its title screen and in-game picture (downloaded, or
+     * the game menu's Use in Details), and its screenshots saved with Just save it */
+    {
+        const Game *sg = &app.library.games[game];
+        char path[SwanStationPS5_PATH_MAX];
+#if defined(STATION_ARCADE_ART)
+        char set[160], file[200];
+        covers_file_name(sg, set, sizeof(set));
+        snprintf(file, sizeof(file), "titles/%.150s.png", set);
+        path_join(path, sizeof(path), app.paths.covers, file);
+        if (P.count < PICK_MAX && path_exists(path))
+        {
+            str_copy(P.files[P.count], SwanStationPS5_PATH_MAX, path);
+            P.origin[P.count++] = PICK_DOWNLOADED;
+        }
+#endif
+        static const int KEPT[] = {ART_TITLE, ART_SNAP};
+        for (int k = 0; k < 2 && P.count < PICK_MAX; ++k)
+        {
+            art_path(sg, KEPT[k], path, sizeof(path));
+            if (!path_exists(path))
+                continue;
+            str_copy(P.files[P.count], SwanStationPS5_PATH_MAX, path);
+            P.origin[P.count++] = PICK_DOWNLOADED;
+        }
+        char dir[SwanStationPS5_PATH_MAX], base[100];
+#if defined(STATION_EMBEDDED)
+        str_copy(base, sizeof(base), sg->set[0] ? sg->set : sg->id);
+#else
+        str_copy(base, sizeof(base), sg->id);
+#endif
+        path_join(dir, sizeof(dir), app.paths.root, STATION_SCREENSHOTS);
+        DIR *d = opendir(dir);
+        const size_t n = strlen(base);
+        const int shots_from = P.count;
+        for (struct dirent *e; d && (e = readdir(d)) && P.count < PICK_MAX;)
+            if (!strncmp(e->d_name, base, n) && e->d_name[n] == '-' && covers_is_image(e->d_name))
+            {
+                path_join(P.files[P.count], SwanStationPS5_PATH_MAX, dir, e->d_name);
+                P.origin[P.count++] = PICK_FILE;
+            }
+        if (d)
+            closedir(d);
+        qsort(P.files + shots_from, (size_t)(P.count - shots_from), sizeof(*P.files), pick_compare);
     }
     int from = P.count;
     P.unlisted = !pick_scan(app.paths.covers);
@@ -2729,6 +2776,116 @@ static void picker_choose(void)
     picker_close();
 }
 
+/* a file the picker may delete: one kept on the console (never a picture beside the game on a share or a drive) */
+static bool pick_deletable(int i)
+{
+    if (i <= 0 || i >= P.online_from || P.files[i][0] == '\x01' || P.files[i][0] == '\x02')
+        return false;
+    const size_t n = strlen(app.paths.root);
+    return n && !strncmp(P.files[i], app.paths.root, n) && P.files[i][n] == '/' && P.origin[i] != PICK_SCRAPED;
+}
+
+/* every set of the game that shows the same picture: its cover again */
+static void pick_reload(void)
+{
+    char key[80], other[80];
+    library_cover_key(&app.library.games[P.game], key, sizeof(key));
+    for (int i = 0; i < app.library.count; ++i)
+    {
+        library_cover_key(&app.library.games[i], other, sizeof(other));
+        if (!strcmp(key, other))
+            covers_reload(i);
+    }
+}
+
+/* Triangle, twice: on a picture kept on the console, that file goes; on Automatic, every picture downloaded or copied
+ * for the game (fetched again as it's next shown; the screenshots you saved and your own covers stay) */
+static void picker_delete(void)
+{
+    const Game *g = &app.library.games[P.game];
+    if (P.cursor != 0 && !pick_deletable(P.cursor))
+    {
+        app_toast("Only pictures kept on the console can be deleted here");
+        sfx_play(SFX_BACK);
+        return;
+    }
+    if (P.confirm != P.cursor)
+    {
+        P.confirm = P.cursor;
+        sfx_play(SFX_CLICK);
+        return;
+    }
+    P.confirm = -1;
+    int removed = 0;
+    if (P.cursor == 0)
+    {
+        if (art_clear_game(g) < 0)
+        {
+            app_toast("A picture is downloading: try again in a moment");
+            sfx_play(SFX_BACK);
+            return;
+        }
+        char file[200], key[80], path[SwanStationPS5_PATH_MAX];
+        library_cover_key(g, key, sizeof(key));
+        const char *const names[] = {"boxart/%.100s.png", "default/%.100s.jpg", "3d/%.100s.png", "titles/%.100s.png"};
+        for (int k = 0; k < 4; ++k)
+        {
+            char set[160] = "";
+            const char *arg = k == 0 ? key : k < 3 ? g->serial : set;
+            if (k == 3)
+                covers_file_name(g, set, sizeof(set));
+            if (!arg[0])
+                continue;
+            snprintf(file, sizeof(file), names[k], arg);
+            path_join(path, sizeof(path), app.paths.covers, file);
+            removed += remove(path) == 0;
+        }
+        /* the downloaded rows are gone from the list */
+        int w = 1;
+        for (int i = 1; i < P.count; ++i)
+            if (P.origin[i] != PICK_DOWNLOADED || path_exists(P.files[i]))
+            {
+                if (w != i)
+                {
+                    str_copy(P.files[w], SwanStationPS5_PATH_MAX, P.files[i]);
+                    P.origin[w] = P.origin[i];
+                }
+                ++w;
+            }
+        P.online_from -= P.count - w;
+        P.count = w;
+        SwanStationPS5_log("covers: cleared %s's downloaded pictures (%d files)", g->title, removed);
+        app_toast("Downloaded pictures cleared");
+    }
+    else
+    {
+        char src[SwanStationPS5_PATH_MAX + 8];
+        snprintf(src, sizeof(src), "%s.src", P.files[P.cursor]);
+        if (remove(P.files[P.cursor]) != 0)
+        {
+            app_toast("Could not delete the picture");
+            sfx_play(SFX_BACK);
+            return;
+        }
+        remove(src);
+        art_clear_game(g); /* (shown no more where it was the game's picture) */
+        SwanStationPS5_log("covers: deleted %s", P.files[P.cursor]);
+        for (int i = P.cursor; i + 1 < P.count; ++i)
+        {
+            str_copy(P.files[i], SwanStationPS5_PATH_MAX, P.files[i + 1]);
+            P.origin[i] = P.origin[i + 1];
+        }
+        --P.count;
+        --P.online_from;
+        app_toast("Picture deleted");
+    }
+    if (P.cursor >= P.count)
+        P.cursor = P.count - 1;
+    P.preview_for = -1;
+    pick_reload();
+    sfx_play(SFX_SELECT);
+}
+
 static void picker_input(uint32_t pressed)
 {
     int before = P.cursor;
@@ -2742,9 +2899,14 @@ static void picker_input(uint32_t pressed)
         P.cursor += PICK_ROWS;
     P.cursor = P.cursor < 0 ? 0 : P.cursor >= P.count ? P.count - 1 : P.cursor;
     if (P.cursor != before)
+    {
         sfx_play(SFX_CLICK);
+        P.confirm = -1;
+    }
     if (pressed & BIT(BTN_CROSS))
         picker_choose();
+    else if (pressed & BIT(BTN_TRIANGLE))
+        picker_delete();
     else if (pressed & (BIT(BTN_CIRCLE) | BIT(BTN_SQUARE)))
     {
         picker_close();
@@ -2860,7 +3022,18 @@ static void picker_draw(void)
     else if (P.cursor > 0 && !search_row && !(online && !online_file))
         text_draw(px + pw * 0.5f, py + ph * 0.5f - 12, 22, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, t),
                   ALIGN_CENTER, tr(online ? "Couldn't download this cover" : "Can't read this image"));
-    text_draw_fit(x + 40, y + h - 56, 20, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, t), ALIGN_LEFT, w - 80,
+    /* Triangle: delete the picture (kept on the console), or on Automatic clear the downloaded ones */
+    const float hint_w = 380;
+    if (P.cursor == 0 || pick_deletable(P.cursor))
+    {
+        const char *hint = P.confirm == P.cursor ? tr("Press again to delete")
+                           : P.cursor == 0       ? tr("Clear downloaded pictures")
+                                                 : tr("Delete this picture");
+        draw_pad_glyph(GLYPH_TRIANGLE, x + w - hint_w + 14, y + h - 46, 26);
+        text_draw_fit(x + w - hint_w + 36, y + h - 58, 20, P.confirm == P.cursor ? FONT_BOLD : FONT_REGULAR,
+                      argb_alpha(P.confirm == P.cursor ? TH_GOLD : TH_TEXT, t), ALIGN_LEFT, hint_w - 76, hint);
+    }
+    text_draw_fit(x + 40, y + h - 56, 20, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, t), ALIGN_LEFT, w - 80 - hint_w,
                   tr(P.online_row ? "Images from " SwanStationPS5_DATA_ROOT "/covers/ and the game's folder, then libretro-thumbnails' box art with names like the game's (Search online for others)."
                                   : "Images from " SwanStationPS5_DATA_ROOT "/covers/ and the game's folder. Named like the game, they are used without picking."));
 }
