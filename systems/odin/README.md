@@ -40,7 +40,7 @@ menu on the shelf, with the USA version first where there is one.
 ## Highlights
 
 - **Vulkan on the PS5**: the Hikaru and PowerVR boards are drawn on the GPU with Odin's Vulkan renderer through RADV
-  (Mihawk-99's PS5 port of Mesa's AMD driver). The Gaelco 3D board draws its own picture at its own resolution. Output is 120 Hz with VRR,
+  (Mihawk-99's PS5 port of Mesa's AMD driver). The Gaelco 3D board draws its own picture. Output is 120 Hz with VRR,
   paced to each board's own frame rate.
 - **Internal resolution** (Settings > Display, and for each game): the 3D at 2, 3 or 4 times the boards' resolution, up
   to 2560 x 1920. Automatic picks by the screen: 4x on 4K, 3x on 1440p, 2x on 1080p.
