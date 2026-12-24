@@ -1,3 +1,7 @@
+## 1.1.1
+
+- Adding an NFS share starts from a plain example address, the one the help text shows.
+
 ## 1.1.0
 
 - **Internal resolution** (Settings > Display, and for each game): the 3D drawn at 2, 3 or 4 times the board's
