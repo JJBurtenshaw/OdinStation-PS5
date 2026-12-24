@@ -1659,6 +1659,14 @@ int plat_system_language(void)
     return LANG_EN;
 }
 
+/* The lines of the machine's own picture, when the core says them (0: worked out from the picture's height) */
+static int game_native_lines;
+
+void plat_game_lines(int lines)
+{
+    game_native_lines = lines;
+}
+
 void plat_upload_game_gpu(int width, int height)
 {
     game_gpu = true;
@@ -1888,7 +1896,7 @@ void plat_draw_game(const Settings *settings, float display_aspect, uint8_t dim)
 #endif
     /* Scanlines the game actually has: interlaced (480) and 2x-internal frames
      * show at the same size as 240-line ones. */
-    int lines = game_src_h;
+    int lines = game_native_lines > 0 ? game_native_lines : game_src_h;
     while (lines > 288)
         lines /= 2;
     /* Crop black edges: the share of the picture's height cut at the top and
@@ -1997,10 +2005,13 @@ void plat_draw_game(const Settings *settings, float display_aspect, uint8_t dim)
         }
         /* supersampling: a picture bigger than its place on screen, averaged down */
         int shader = settings->shader;
-        if (!shader && settings->supersampling && (tex_w > dw || tex_h > dh))
+        /* (a picture finer than the machine's own, by the core's internal resolution: always, and never with sharp
+         * pixels, which would leave its edges jagged again) */
+        const bool finer = game_native_lines > 0 && game_src_h > game_native_lines;
+        if (!shader && (settings->supersampling || finer) && (tex_w > dw || tex_h > dh))
             shader = 99; /* supersampling: its own shader, not one of the settings' choices */
         /* "Smooth final scaling" off: sharp pixels (the shaders need the bilinear sampler) */
-        vkp_set_game_nearest(!settings->smooth && !shader);
+        vkp_set_game_nearest(!settings->smooth && !shader && !finer);
         vkp_show_game((float)hole.x, (float)hole.y, (float)hole.w, (float)hole.h, crop, shader, tex_w, tex_h, lines);
         return;
     }

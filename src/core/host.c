@@ -2124,8 +2124,23 @@ static void snes_prepare_firmware(void)
 }
 #endif
 
+#if defined(STATION_ODIN)
+/* OdinStation: Settings > Display's Internal resolution and 2D pictures, as cores/odin/odin_libretro.cpp reads them
+ * (read_look) */
+static void apply_odin_options(const Settings *s)
+{
+    static const char *const scales[] = {"1", "2", "3", "4"};
+    static const char *const flats[] = {"raw", "snap", "native"};
+    set_option("odin_internal_resolution", scales[s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res - 1 : 0]);
+    set_option("odin_flat_2d", flats[(unsigned)s->odin_flat % 3]);
+}
+#endif
+
 static void apply_settings_to_options(const Settings *s)
 {
+#if defined(STATION_ODIN)
+    apply_odin_options(s);
+#endif
 #if defined(SwanStationPS5_CORE_YMIR)
     if (core == &YMIR)
     {

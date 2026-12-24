@@ -12,6 +12,9 @@
  *
  * The PowerVR board (ATV Track, Smashing Drive, Gaelco Football) is drawn the same way (PmxBoard).
  *
+ * The internal resolution (Look, the host's option odin_internal_resolution): the GPU's pictures 1 to 4 times 640 x 480
+ * each way. Above 1x the two boards drawn on the CPU go to the GPU too, as in Odin (SceneScreen).
+ *
  * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
  * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). Not yet: the cabinet link.
  *
@@ -105,6 +108,35 @@ void say(enum retro_log_level level, const char *format, ...)
 
 constexpr unsigned COIN_FRAMES = 6; /* a coin pulse, as Odin's */
 
+/* How the 3D is drawn, from the host's options (Settings > Display): so many times finer than the board, and how the
+ * pieces flat to the screen (the HUD, its text) are drawn then (Odin's upscale_mode) */
+struct Look {
+	static constexpr unsigned MOST = 4;
+	unsigned scale = 1;
+	odin::DisplayUpscaleMode flat = odin::DisplayUpscaleMode::RAW;
+	bool operator==(const Look &) const = default;
+};
+Look look;
+
+void read_look()
+{
+	Look now;
+	retro_variable scale{ "odin_internal_resolution", nullptr }, flat{ "odin_flat_2d", nullptr };
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &scale) && scale.value)
+		now.scale = static_cast<unsigned>(std::clamp(std::atoi(scale.value), 1, static_cast<int>(Look::MOST)));
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &flat) && flat.value)
+		now.flat = !std::strcmp(flat.value, "native") ? odin::DisplayUpscaleMode::NATIVE
+		           : !std::strcmp(flat.value, "snap") ? odin::DisplayUpscaleMode::SNAP
+		                                              : odin::DisplayUpscaleMode::RAW;
+	if (now == look)
+		return;
+	look = now;
+	say(RETRO_LOG_INFO, "internal resolution %ux, 2D %s", look.scale,
+	    look.flat == odin::DisplayUpscaleMode::NATIVE ? "native" : look.flat == odin::DisplayUpscaleMode::SNAP ? "snap" : "raw");
+}
+
+struct SceneScreen; /* below, with the card */
+
 /* A board of Odin's, as the core drives it: the same few calls whichever it is */
 struct Board {
 	virtual ~Board() = default;
@@ -119,6 +151,8 @@ struct Board {
 	/* A football cabinet's ball (Football Power, Gaelco Football): its sensors as each player's kick leaves them */
 	virtual odin::BallKick make_kick() const { return odin::BallKick({ 0x80, 0x80, 0x80 }, 0.0f); }
 	virtual void set_balls(const std::array<odin::BallKick::Sensors, 2> &, const std::array<bool, 2> &) {}
+	/* The lines of the board's own picture, whatever the internal resolution */
+	unsigned lines() const { return height; }
 	/* A board drawn on the GPU (Hikaru): its renderer, made on the host's card (context_reset) and gone with it */
 	virtual bool draws_on_gpu() const { return false; }
 	virtual void attach_renderer(odin::HostGraphics *) {}
@@ -146,13 +180,16 @@ struct Board {
 /* Odin's gaelco3d_play.cpp: Radikal Bikers, Speed Up, Surf Planet, Football Power. Its picture is drawn on the CPU */
 struct Gaelco3dBoard final : Board {
 	Gaelco3dBoard(const Game &game, const std::string &saves);
-	~Gaelco3dBoard() override
-	{
-		if (!kept.empty())
-			board->save_kept(kept);
-	}
+	~Gaelco3dBoard() override;
 	void reset() override { board->reset(); }
-	void run_frame() override { board->run_frame(); }
+	void run_frame() override;
+	/* Above 1x the card draws the fields (Odin's gaelco3d_play.cpp); a game started at 1x asks for no card */
+	bool draws_on_gpu() const override { return look.scale > 1; }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return on_card; }
+	std::unique_ptr<SceneScreen> screen;
+	unsigned texture_rows = 0; /* the texture ROMs in rows of 4096 texels, as the card takes them */
+	bool on_card = false;      /* the last frame was drawn on the card */
 	const std::vector<uint32_t> &picture() const override { return board->picture(); }
 	const std::vector<int16_t> &sound() const override { return board->sound(); }
 	bool save_state(const std::string &path) override { return board->save_state(path); }
@@ -185,11 +222,13 @@ struct Gaelco3dBoard final : Board {
  * generation. Its sound goes through the board's analog stages (DacStage), as Odin plays it */
 struct RollextBoard final : Board {
 	RollextBoard(const Game &game, const std::string &saves);
-	~RollextBoard() override
-	{
-		if (!kept.empty())
-			board->save_kept(kept);
-	}
+	~RollextBoard() override;
+	/* As the Gaelco 3D's (Odin's rollext_play.cpp) */
+	bool draws_on_gpu() const override { return look.scale > 1; }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return on_card; }
+	std::unique_ptr<SceneScreen> screen;
+	bool on_card = false;
 	void reset() override { board->reset(); }
 	void run_frame() override;
 	const std::vector<uint32_t> &picture() const override { return board->picture(); }
@@ -285,6 +324,52 @@ struct LibretroGraphics final : odin::HostGraphics {
 	std::unique_ptr<odin::Drawing> make_drawing() override { return odin::Drawing::make_vk(card); }
 };
 std::unique_ptr<LibretroGraphics> vk_graphics;
+
+/* How long the GPU takes to draw a frame, for the log (retro_run): a time written as its commands begin and one as they
+ * end, read back once the frame is long done. */
+struct GpuClock {
+	static constexpr unsigned SLOTS = 4; /* more than the frames on their way (vk::Context::FRAMES) */
+	VkQueryPool pool = VK_NULL_HANDLE;
+	double tick_ns = 0;
+	unsigned next = 0, slot = 0, frames = 0;
+	bool open = false, written[SLOTS] = {};
+	double total_ms = 0, worst_ms = 0;
+	PFN_vkCreateQueryPool create = nullptr;
+	PFN_vkDestroyQueryPool destroy = nullptr;
+	PFN_vkGetQueryPoolResults results = nullptr;
+	PFN_vkCmdResetQueryPool reset = nullptr;
+	PFN_vkCmdWriteTimestamp stamp = nullptr;
+	PFN_vkDeviceWaitIdle idle = nullptr;
+	void start();
+	void stop();
+	void begin();
+	void end();
+};
+GpuClock gpu_clock;
+
+/* A board whose scenes are drawn by Odin's Drawing on the card (the PowerVR's always, the Gaelco 3D's and Rolling
+ * Extreme's above 1x): the picture's size, and the picture into the card's window image */
+struct SceneScreen {
+	std::unique_ptr<odin::Drawing> drawing;
+	unsigned scale = 1;   /* of the picture drawn last */
+	bool drawn = false;   /* a scene was drawn: until then there is no picture */
+	void attach(odin::HostGraphics *graphics)
+	{
+		drawing.reset();
+		drawn = false;
+		scale = 1;
+		if (graphics)
+			drawing = graphics->make_drawing();
+	}
+	/* Before a scene is drawn, never without one: a new size empties the picture */
+	void size()
+	{
+		scale = look.scale;
+		drawing->set_size(scale, 0);
+		drawn = true;
+	}
+	void show(bool blank);
+};
 
 std::string assets_folder, saves_folder; /* the core's assets (the game list, Odin's shader lists), the saves */
 
@@ -404,9 +489,12 @@ struct Rumble {
 	unsigned wheel_move = 0;
 	std::array<std::array<uint16_t, 2>, 2> sent{};
 	bool any = false;
+	unsigned percent = 100; /* how much of the shake reaches the pad, before the host's own setting (Vibration) */
 
 	void start(const Game &game)
 	{
+		/* ATV Track's platform and wheel motors: half, all of it being too strong on the DualSense */
+		percent = game.family() == "atvtrack" ? 50 : 100;
 		outputs = game.outputs;
 		option_vibration = game.option_vibration;
 		wheel_motor = game.wheel_motor;
@@ -427,6 +515,8 @@ struct Rumble {
 	}
 	void set(unsigned port, uint16_t heavy, uint16_t light)
 	{
+		heavy = static_cast<uint16_t>(heavy * percent / 100);
+		light = static_cast<uint16_t>(light * percent / 100);
 		/* a shake that lasts is sent again each frame: the host's motors stop by themselves 2 s after the last
 		 * word (plat_rumble), so the game menu stills them */
 		if (!rumble_if.set_rumble_state || (sent[port][0] == heavy && sent[port][1] == light && !heavy && !light))
@@ -557,8 +647,12 @@ Gaelco3dBoard::Gaelco3dBoard(const Game &game, const std::string &saves)
 	if (!kept.empty())
 		board->load_kept(kept);
 	board->reset();
-	board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x */
+	board->set_gpu(false, false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x (run_frame) */
 	board->set_one_picture(true);
+	texture_rows = 4 * (0x400000 / 4096);
+	for (unsigned slot = 4; slot < 8; slot++)
+		if (!game.section("texture" + std::to_string(slot)).empty())
+			texture_rows = 8 * (0x400000 / 4096);
 	board->set_wide(0);
 	width = Gaelco3d::WIDTH;
 	height = Gaelco3d::HEIGHT;
@@ -598,7 +692,7 @@ RollextBoard::RollextBoard(const Game &game, const std::string &saves)
 			board->set_eeprom_setting(model.eeprom_setting->byte, model.eeprom_setting->standard,
 			                          model.eeprom_setting->value);
 	board->reset();
-	board->d3plus().set_gpu(false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x */
+	board->d3plus().set_gpu(false, false); /* the board's own picture, drawn on the CPU, as Odin at 1x (run_frame) */
 	board->set_wide(0);
 	width = Rollext::WIDTH;
 	height = Rollext::HEIGHT;
@@ -610,9 +704,111 @@ RollextBoard::RollextBoard(const Game &game, const std::string &saves)
 	test = { 0, 3 };
 }
 
+/* The picture of the board into the card's window image, at its size on the card (black while there is none) */
+void SceneScreen::show(bool blank)
+{
+	const unsigned w = odin::SCREEN_WIDTH * scale, h = odin::SCREEN_HEIGHT * scale;
+	if (blank || !drawn)
+		vk_card->clear(vk_card->commands(), vk_card->window_image(w, h), VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
+	else
+		drawing->present(odin::picture_rect(w, h), w, h);
+}
+
+/* Back to the picture drawn on the CPU: the host lets go of the card's */
+static void leave_card(bool &on_card)
+{
+	if (on_card && vk_host)
+		vk_host->set_image(vk_host->handle, nullptr, 0, nullptr, VK_QUEUE_FAMILY_IGNORED);
+	on_card = false;
+}
+
+/* The card whose textures can't hold the board's: its own picture is shown, as at 1x (said once a game) */
+static bool holds_textures(const SceneScreen *screen, unsigned rows)
+{
+	if (!screen || !screen->drawing)
+		return false;
+	if (rows <= screen->drawing->largest_texture())
+		return true;
+	say(RETRO_LOG_WARN, "the GPU's textures are too small for the board's (%u rows): its own picture, as at 1x", rows);
+	return false;
+}
+
+Gaelco3dBoard::~Gaelco3dBoard()
+{
+	if (!kept.empty())
+		board->save_kept(kept);
+}
+
+void Gaelco3dBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	screen.reset();
+	on_card = false;
+	if (!graphics)
+		return;
+	screen = std::make_unique<SceneScreen>();
+	screen->attach(graphics);
+	if (!holds_textures(screen.get(), texture_rows))
+		screen.reset();
+}
+
+/* A frame as gaelco3d_play.cpp runs it: above 1x the card draws the field, else the board its own picture */
+void Gaelco3dBoard::run_frame()
+{
+	const bool fine = look.scale > 1 && screen;
+	board->set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE, false);
+	board->run_frame();
+	if (!fine) {
+		leave_card(on_card);
+		return;
+	}
+	const odin::Gaelco3dScene scene = board->take_scene();
+	gpu_clock.begin();
+	if (scene.roms) {
+		screen->size();
+		screen->drawing->draw_gaelco3d(scene);
+	}
+	screen->show(false);
+	on_card = true;
+}
+
+RollextBoard::~RollextBoard()
+{
+	if (!kept.empty())
+		board->save_kept(kept);
+}
+
+void RollextBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	screen.reset();
+	on_card = false;
+	if (!graphics)
+		return;
+	screen = std::make_unique<SceneScreen>();
+	screen->attach(graphics);
+	if (!holds_textures(screen.get(), std::max(odin::D3plusScene::SHEET_W, odin::D3plusScene::SHEET_H)))
+		screen.reset();
+}
+
+/* A frame as rollext_play.cpp runs it: above 1x the card draws the picture, else the chip's emulation */
 void RollextBoard::run_frame()
 {
+	const bool fine = look.scale > 1 && screen;
+	board->d3plus().set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE);
 	board->run_frame();
+	if (fine) {
+		const std::shared_ptr<const odin::D3plusScene> scene = board->d3plus().scene();
+		gpu_clock.begin();
+		/* (draw_d3plus draws nothing of a scene without them: the chip's first pictures) */
+		const bool whole = scene && scene->sheet && scene->table && !scene->palettes.empty();
+		if (whole) {
+			screen->size();
+			screen->drawing->draw_d3plus(*scene);
+		}
+		screen->show(!whole);
+		on_card = true;
+	} else {
+		leave_card(on_card);
+	}
 	const std::vector<int16_t> &in = board->sound();
 	front.resize(in.size());
 	for (size_t i = 0; i + 1 < in.size(); i += 2) {
@@ -1078,6 +1274,13 @@ extern "C" int retro_odinstation_has_pedals(void)
 	return 0;
 }
 
+/* The lines of the board's own picture (480, 432, 384), whatever the internal resolution: the frontend's scanlines and
+ * integer scaling go by them (src/main.c, app_draw_game) */
+extern "C" int retro_odinstation_lines(void)
+{
+	return running ? static_cast<int>(running->board->lines()) : 0;
+}
+
 /* An analog control's ADC channel, 0 to 0xFFFF, as Odin's ControlPanel::channel makes it from a gamepad: a stick
  * from its centre, a pedal from released, turned over when the control's low end is the axis's far one */
 uint16_t channel(const GameControl &control)
@@ -1199,6 +1402,10 @@ void HikaruBoard::run_frame()
 	const auto us = [](clock::duration d) {
 		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
 	};
+	/* A new internal resolution, the drawing thread at rest: the pictures kept are carried over. The frame taken last is
+	 * drawn at it already. */
+	renderer->set_upscale_mode(look.flat);
+	renderer->set_scale(look.scale);
 	/* The frame taken last is drawn while the board runs this one. Whether it was is kept now: a texture write
 	 * in the board's frame waits for the drawing (finish), which clears `posted` (dev29's black frames). */
 	const bool drawn = taken;
@@ -1208,6 +1415,7 @@ void HikaruBoard::run_frame()
 		sent = false;
 		drawing->post([this, us] {
 			const clock::time_point began = clock::now();
+			gpu_clock.begin();
 			renderer->draw_frame();
 			const clock::time_point drawn = clock::now();
 			sent = vk_send_frame();
@@ -1233,7 +1441,7 @@ void HikaruBoard::run_frame()
 	if (drawn)
 		renderer->frame_shown();
 	const clock::time_point take_at = clock::now();
-	renderer->take_frame(board->frame(), odin::Renderer::WIDTH, odin::Renderer::HEIGHT);
+	renderer->take_frame(board->frame(), odin::Renderer::WIDTH * look.scale, odin::Renderer::HEIGHT * look.scale);
 	taken = true;
 	times.begin += us(began - begin_at);
 	times.hand += us(take_at - hand_at);
@@ -1320,6 +1528,7 @@ void HikaruBoard::attach_renderer(odin::HostGraphics *graphics)
 	memory.texram[0] = board->texture_ram(0);
 	memory.texram[1] = board->texture_ram(1);
 	odin::Renderer::Options options{};
+	options.list_dump = -1; /* none: 0 has every list hashed for the log, each frame */
 	const std::string &game = board->game_name();
 	if (!assets_folder.empty())
 		if (FILE *f = std::fopen((assets_folder + "/shaders/" + game + ".txt").c_str(), "rb")) {
@@ -1335,6 +1544,8 @@ void HikaruBoard::attach_renderer(odin::HostGraphics *graphics)
 	}
 	renderer = std::make_unique<odin::Renderer>(*graphics, memory, options);
 	renderer->set_gpu(&board->gpu());
+	renderer->set_upscale_mode(look.flat);
+	renderer->set_scale(look.scale);
 	screen.renderer = renderer.get();
 	unsigned total = 0;
 	renderer->prepare_programs([&](unsigned done, unsigned all) { total = all; (void)done; });
@@ -1386,6 +1597,7 @@ void vk_context_reset()
 		return;
 	}
 	vk_graphics = std::make_unique<LibretroGraphics>(*vk_card);
+	gpu_clock.start();
 	if (running)
 		running->board->attach_renderer(vk_graphics.get());
 }
@@ -1394,9 +1606,71 @@ void vk_context_destroy()
 {
 	if (running)
 		running->board->attach_renderer(nullptr);
+	gpu_clock.stop();
 	vk_graphics.reset();
 	vk_card.reset();
 	vk_host = nullptr;
+}
+
+void GpuClock::start()
+{
+	stop();
+	const auto load = [](const char *name) { return vk_host->get_device_proc_addr(vk_host->device, name); };
+	create = reinterpret_cast<PFN_vkCreateQueryPool>(load("vkCreateQueryPool"));
+	destroy = reinterpret_cast<PFN_vkDestroyQueryPool>(load("vkDestroyQueryPool"));
+	results = reinterpret_cast<PFN_vkGetQueryPoolResults>(load("vkGetQueryPoolResults"));
+	reset = reinterpret_cast<PFN_vkCmdResetQueryPool>(load("vkCmdResetQueryPool"));
+	stamp = reinterpret_cast<PFN_vkCmdWriteTimestamp>(load("vkCmdWriteTimestamp"));
+	idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(load("vkDeviceWaitIdle"));
+	const VkPhysicalDeviceLimits &limits = vk_card->limits();
+	tick_ns = limits.timestampPeriod;
+	if (!create || !destroy || !results || !reset || !stamp || !idle || !limits.timestampComputeAndGraphics || tick_ns <= 0)
+		return;
+	VkQueryPoolCreateInfo info{};
+	info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+	info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	info.queryCount = 2 * SLOTS;
+	if (create(vk_host->device, &info, nullptr, &pool) != VK_SUCCESS)
+		pool = VK_NULL_HANDLE;
+}
+
+void GpuClock::stop()
+{
+	if (pool && vk_host) {
+		idle(vk_host->device);
+		destroy(vk_host->device, pool, nullptr);
+	}
+	*this = {};
+}
+
+/* Before the first command of a frame: the slot's last times read, then its first one written */
+void GpuClock::begin()
+{
+	if (!pool)
+		return;
+	const VkCommandBuffer cb = vk_card->commands();
+	uint64_t times[2];
+	slot = next++ % SLOTS;
+	if (written[slot] && results(vk_host->device, pool, 2 * slot, 2, sizeof(times), times, sizeof(times[0]),
+	                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && times[1] >= times[0]) {
+		const double ms = static_cast<double>(times[1] - times[0]) * tick_ns / 1e6;
+		total_ms += ms;
+		worst_ms = std::max(worst_ms, ms);
+		frames++;
+	}
+	written[slot] = false;
+	reset(cb, pool, 2 * slot, 2);
+	stamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pool, 2 * slot);
+	open = true;
+}
+
+void GpuClock::end()
+{
+	if (!pool || !open)
+		return;
+	stamp(vk_card->commands(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 2 * slot + 1);
+	written[slot] = true;
+	open = false;
 }
 
 /* The frame Odin drew, in the card's window image, to the host: made readable by its shaders, the commands sent,
@@ -1416,6 +1690,7 @@ bool vk_send_frame()
 	if (!window.image)
 		return false;
 	vk_card->barrier(vk_card->commands(), window, odin::vk::SAMPLED);
+	gpu_clock.end();
 	vk_card->end_frame({});
 	return true;
 }
@@ -1482,7 +1757,7 @@ struct PmxBoard final : Board {
 	}
 	bool draws_on_gpu() const override { return true; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
-	bool drew() const override { return drawing != nullptr; }
+	bool drew() const override { return screen.drawing != nullptr; }
 
 	static constexpr unsigned VOLUME_FROM = 60, VOLUME_DOWN_FRAMES = 200, VOLUME_GAP = 10, VOLUME_UP_STANDARD = 147;
 	Feel feel() override;
@@ -1490,7 +1765,7 @@ struct PmxBoard final : Board {
 	std::array<uint8_t, 3> outputs{};
 	std::array<uint8_t, 20> levels{};
 	std::unique_ptr<odin::AtvTrack> board;
-	std::unique_ptr<odin::Drawing> drawing;
+	SceneScreen screen;
 	std::string kept, game_name;
 	unsigned volume_down = 0, volume_up = 0;
 	std::vector<uint32_t> black;
@@ -1547,10 +1822,10 @@ PmxBoard::PmxBoard(const Game &game, const std::string &saves) : board(make_pmx_
  * ready first (Odin's Display::attach_scenes) */
 void PmxBoard::attach_renderer(odin::HostGraphics *graphics)
 {
-	drawing.reset();
+	screen.attach(graphics);
 	if (!graphics)
 		return;
-	drawing = graphics->make_drawing();
+	const std::unique_ptr<odin::Drawing> &drawing = screen.drawing;
 	std::string seed, kept_list;
 	if (!assets_folder.empty())
 		seed = assets_folder + "/shaders/" + game_name + ".txt";
@@ -1573,7 +1848,7 @@ void PmxBoard::attach_renderer(odin::HostGraphics *graphics)
 			if (std::find(keys.begin(), keys.end(), key) == keys.end())
 				keys.push_back(key);
 	}
-	drawing->set_size(1, 0);
+	drawing->set_size(look.scale, 0);
 	drawing->prepare_pmx(keys, [](unsigned, unsigned) {});
 	if (!kept_list.empty())
 		drawing->list_pmx_in(kept_list);
@@ -1605,24 +1880,25 @@ Board::Feel PmxBoard::feel()
 }
 
 /* A frame as atvtrack_play.cpp runs it: the board's frame, then its scene drawn when it rendered one, and the
- * picture into the card's window image at the hardware's size (black while the DAC blanks) */
+ * picture into the card's window image at the internal resolution (black while the DAC blanks) */
 void PmxBoard::run_frame()
 {
-	const odin::DisplayUpscaleMode look = drawing && drawing->draws_native() ? odin::DisplayUpscaleMode::NATIVE
-	                                                                       : odin::DisplayUpscaleMode::SNAP;
-	board->set_look(1, static_cast<unsigned>(look), drawing && drawing->sorts_per_pixel());
+	/* Native needs geometry shaders: Snap without them, as Odin's play loop */
+	odin::Drawing *const drawing = screen.drawing.get();
+	const bool native = look.flat == odin::DisplayUpscaleMode::NATIVE;
+	const odin::DisplayUpscaleMode flat = native && !(drawing && drawing->draws_native()) ? odin::DisplayUpscaleMode::SNAP
+	                                                                                     : look.flat;
+	board->set_look(look.scale, static_cast<unsigned>(flat), drawing && drawing->sorts_per_pixel());
 	board->run_frame();
 	odin::PmxScene scene = board->take_scene();
 	if (!drawing || !vk_card)
 		return;
-	if (scene.rendered)
+	gpu_clock.begin();
+	if (scene.rendered) {
+		screen.size();
 		drawing->draw_pmx(scene, 1);
-	if (board->dac_blanked()) {
-		odin::vk::Image &window = vk_card->window_image(width, height);
-		vk_card->clear(vk_card->commands(), window, VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
-	} else {
-		drawing->present(odin::picture_rect(width, height), width, height);
 	}
+	screen.show(board->dac_blanked());
 }
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
@@ -1867,8 +2143,11 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 {
 	std::memset(info, 0, sizeof(*info));
 	const Board *board = running ? running->board.get() : nullptr;
-	info->geometry.base_width = info->geometry.max_width = board ? board->width : Gaelco3d::WIDTH;
-	info->geometry.base_height = info->geometry.max_height = board ? board->height : Gaelco3d::HEIGHT;
+	info->geometry.base_width = board ? board->width : Gaelco3d::WIDTH;
+	info->geometry.base_height = board ? board->height : Gaelco3d::HEIGHT;
+	/* room for every internal resolution, so that changing it asks the host for nothing */
+	info->geometry.max_width = odin::SCREEN_WIDTH * Look::MOST;
+	info->geometry.max_height = odin::SCREEN_HEIGHT * Look::MOST;
 	info->geometry.aspect_ratio = 4.0f / 3.0f;
 	info->timing.fps = board ? board->fps : 60.0;
 	info->timing.sample_rate = board ? board->sample_rate : Gaelco3d::SOUND_RATE;
@@ -2008,6 +2287,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		return false;
 	}
 
+	read_look(); /* before the board: above 1x every board asks the host for Vulkan */
+
 	auto r = std::make_unique<Running>();
 	r->game = std::move(*game);
 	/* Air Trix: the board's roll (curving, as its manual says) on the left stick and its yaw (spinning) on the right,
@@ -2079,6 +2360,7 @@ RETRO_API void retro_unload_game(void)
 	}
 	running.reset();
 	buttons = {};
+	gpu_clock.stop();
 	vk_graphics.reset();
 	vk_card.reset();
 	vk_host = nullptr;
@@ -2093,6 +2375,7 @@ RETRO_API void retro_reset(void)
 }
 
 static void send_picture(Running &r);
+static void tell_gpu_times(const Running &r);
 
 RETRO_API void retro_run(void)
 {
@@ -2106,6 +2389,9 @@ RETRO_API void retro_run(void)
 	};
 	const auto began = clock::now();
 	frames_run++;
+	bool changed = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed)
+		read_look();
 	read_controls(r);
 	retro_controls_us += us(clock::now() - began);
 	r.board->run_frame();
@@ -2113,7 +2399,7 @@ RETRO_API void retro_run(void)
 	               input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) + 32768);
 	const auto out_at = clock::now();
 	if (r.board->drew() && r.board->handed_over())
-		video_cb(RETRO_HW_FRAME_BUFFER_VALID, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0);
+		video_cb(RETRO_HW_FRAME_BUFFER_VALID, vk_card->window_image().w, vk_card->window_image().h, 0);
 	else if (r.board->drew())
 		video_cb(nullptr, odin::Renderer::WIDTH, odin::Renderer::HEIGHT, 0); /* no new picture: the last one again */
 	else
@@ -2125,6 +2411,20 @@ RETRO_API void retro_run(void)
 	const auto ended = clock::now();
 	retro_out_us += us(ended - out_at);
 	retro_run_us = us(ended - began);
+	tell_gpu_times(r);
+}
+
+/* A line in the log every 240 frames drawn on the GPU: the size of the picture, and the GPU's time for one beside the
+ * time the board's frame has (Settings > Display > Internal resolution costs the GPU alone) */
+static void tell_gpu_times(const Running &r)
+{
+	if (gpu_clock.frames < 240 || !vk_card)
+		return;
+	const odin::vk::Image &window = vk_card->window_image();
+	say(RETRO_LOG_INFO, "GPU: %.2f ms a frame (worst %.2f) of the %.1f ms it has, at %ux (%u x %u)",
+	    gpu_clock.total_ms / gpu_clock.frames, gpu_clock.worst_ms, 1000.0 / r.board->fps, look.scale, window.w, window.h);
+	gpu_clock.frames = 0;
+	gpu_clock.total_ms = gpu_clock.worst_ms = 0;
 }
 
 /* A picture drawn on the CPU to the host */

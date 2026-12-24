@@ -1,0 +1,14 @@
+--- a/src/odin/host/gfx/vk_common.cpp	2026-12-23 17:06:22.764628019 +0000
++++ b/src/odin/host/gfx/vk_common.cpp	2026-12-23 17:06:22.789327965 +0000
+@@ -222,6 +222,11 @@
+ 		why = "the host's card is not one Odin can draw on";
+ 		return nullptr;
+ 	}
++	/* The lists of translucent fragments grow up to the largest buffer the card binds: 4 GB with RADV, and a
++	 * list the memory has no room for ends the program. 640 MB is four fragments a pixel at 4x for the Hikaru,
++	 * eight for the Neon 250; those over it are left out. */
++	VkPhysicalDeviceLimits &limits = card->m_properties.limits;
++	limits.maxStorageBufferRange = std::min(limits.maxStorageBufferRange, uint32_t{640} << 20);
+ 	for (unsigned i = 0; i < count; i++)
+ 		if (std::none_of(card->m_extensions.begin(), card->m_extensions.end(),
+ 		                 [&](const char *e) { return std::strcmp(e, extensions[i]) == 0; }))

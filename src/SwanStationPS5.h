@@ -134,6 +134,8 @@ typedef struct
     bool smooth;      /* bilinear for the final scale to the screen */
     int renderer;     /* SwanStation: 0 Vulkan (the GPU), 1 Software (the CPU) */
     int internal_res; /* the core's scale, 1..16 (1 native) */
+    int odin_res;     /* OdinStation: the 3D's scale, 1..4 (1 native); its own, as internal_res was saved as 9 by 1.0.0 */
+    int odin_flat;    /* OdinStation: its 2D above 1x: 0 as sharp as the 3D, 1 on the board's pixels, 2 as the board */
     int upscale;      /* 1..4: prescale before the final scale */
     int upscale_filter; /* enum UpscaleFilter */
     bool show_fps;

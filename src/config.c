@@ -18,6 +18,7 @@ void config_defaults(Settings *s)
     s->language = plat_system_language(); /* until the ini says otherwise: the console's */
     s->smooth = false; /* sharp pixels; "Smooth final scaling" is opt-in */
     s->internal_res = 9; /* 9x (4K) */
+    s->odin_res = 1;
     s->cd_speed = 1;
     s->fds_fast_load = true;
     s->nfs_timeout = 2;
@@ -204,6 +205,10 @@ static bool config_apply(Settings *s, const char *path)
             int r = atoi(value);
             s->internal_res = r >= 1 && r <= 16 ? r : 1;
         }
+        else if (strcmp(key, "odin_res") == 0)
+            s->odin_res = atoi(value) >= 1 && atoi(value) <= 4 ? atoi(value) : 1;
+        else if (strcmp(key, "odin_flat") == 0)
+            s->odin_flat = atoi(value) >= 0 && atoi(value) < 3 ? atoi(value) : 0;
         else if (strcmp(key, "internal_res") == 0) /* before 1.2.9: 1..5 = 1x, 2x, 4x, 8x, 16x */
         {
             static const int scales[] = {1, 1, 2, 4, 8, 16};
@@ -791,6 +796,9 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "black_frames=%d\n", s->black_frames);
     fprintf(f, "black_frame_intensity=%d\n", s->black_frame_intensity);
     fprintf(f, "game_help=%d\n", s->game_help);
+#if defined(STATION_ODIN)
+    fprintf(f, "odin_res=%d\nodin_flat=%d\n", s->odin_res, s->odin_flat);
+#endif
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
     fprintf(f, "touch_mouse=%d\nrun_ahead=%d\nfast_effects=%d\nframegen=%d\nvideo_mode=%d\nfsr=%d\nframe_pacing=%d\nnostalgia=%d\n", s->touch_mouse, s->run_ahead,
             s->fast_effects, s->framegen, s->video_out, s->fsr, s->frame_pacing, s->nostalgia);

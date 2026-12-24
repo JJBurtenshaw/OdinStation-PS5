@@ -153,6 +153,7 @@ make SYSTEM=odin                 # dist/PPSA98649/ and dist/OdinStation-PS5-v<ve
   app's assets.
 - `tools/test-odin.sh` builds the same core for the PC and checks it, without a game or with one:
   `tools/test-odin.sh ~/roms radikalb 1800` runs 30 s and writes the last frame to `build/odin-pc/radikalb.ppm`.
+  Without a game it also draws made-up scenes of every board at 1x to 4x on the PC's Vulkan (Mesa's software one will do).
 - `make SYSTEM=odin BETA=N` builds a beta, `X.Y.Z-betaN`.
 
 ## Not done yet
