@@ -248,7 +248,7 @@ static bool fetch_local(char *temp)
     return ok;
 }
 
-static void art_path(const Game *g, int kind, char *out, size_t size)
+void art_path(const Game *g, int kind, char *out, size_t size)
 {
     char dir[SwanStationPS5_PATH_MAX], sub[64], file[120];
     snprintf(sub, sizeof(sub), "art/%s", kind == ART_DISC    ? "discs"
@@ -580,6 +580,31 @@ int art_clear_local(void)
         memset(&slots[i], 0, sizeof(slots[i]));
     }
     SwanStationPS5_log("art: cleared %d local pictures", removed);
+    return removed;
+}
+
+int art_clear_game(const Game *g)
+{
+    if (!g || SDL_AtomicGet(&busy))
+        return -1;
+    int removed = 0;
+    for (int kind = 0; kind < ART_KIND_COUNT; ++kind)
+    {
+        if (kind == ART_BEZEL)
+            continue;
+        char path[SwanStationPS5_PATH_MAX], src[SwanStationPS5_PATH_MAX + 8];
+        art_path(g, kind, path, sizeof(path));
+        snprintf(src, sizeof(src), "%s.src", path);
+        removed += remove(path) == 0;
+        remove(src);
+    }
+    for (int i = 0; i < SLOTS; ++i)
+        if (slots[i].game == g && slots[i].kind != ART_BEZEL && i != fetch_slot)
+        {
+            plat_texture_free(slots[i].texture);
+            memset(&slots[i], 0, sizeof(slots[i]));
+        }
+    SwanStationPS5_log("art: cleared %d pictures of %s", removed, g->title);
     return removed;
 }
 

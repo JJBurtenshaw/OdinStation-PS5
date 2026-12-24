@@ -21,7 +21,7 @@ static const Row ODIN_PADS[] = {
 static const char *const ODIN_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row ODIN_AIM[] = {
-    {NULL, "Gyro aiming", "Brave Firefighters' nozzle aimed by tilting the controller (its motion sensor) instead of the left stick; {R3} centres it where you point. Automatic and On: Brave Firefighters only, the one game with a gun's sight.",
+    {NULL, "Gyro aiming", "Brave Firefighters' nozzle aimed by tilting the controller (its motion sensor) instead of the left stick; {L3} centres it where you point. Automatic and On: Brave Firefighters only, the one game with a gun's sight. Player 2's nozzle works the same way, with its own crosshair in the next colour.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), ODIN_GYRO, 3, 0, NULL},
     STATION_CROSSHAIR_ROWS,
 };
@@ -40,12 +40,12 @@ static const Row ODIN_LAUNCH[] = {
 };
 
 /* The core's Look (odin_internal_resolution, odin_flat_2d) */
-static const char *const ODIN_SCALES[] = {"Native", "2x (1280 x 960)", "3x (1920 x 1440)", "4x (2560 x 1920)"};
+static const char *const ODIN_SCALES[] = {"Automatic", "Native", "2x (1280 x 960)", "3x (1920 x 1440)", "4x (2560 x 1920)"};
 static const char *const ODIN_FLATS[] = {"Sharp", "Aligned", "Original"};
 
 static const Row ODIN_RESOLUTION[] = {
-    {NULL, "Internal resolution", "Draws the 3D at 2, 3 or 4 times the board's resolution: sharper polygons and smoother edges, for more work on the GPU. If a game slows down, lower it. It works at once, but the Gaelco 3D games and Rolling Extreme started at Native change the next time they start.",
-     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(odin_res), ODIN_SCALES, 4, 1},
+    {NULL, "Internal resolution", "Draws the 3D at 2, 3 or 4 times the board's resolution: sharper polygons and smoother edges, for more work on the GPU. Automatic goes by the screen: 4x on 4K, 3x on 1440p, 2x on 1080p. If a game slows down, lower it. It works at once, but the Gaelco 3D games and Rolling Extreme started at Native change the next time they start.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(odin_res), ODIN_SCALES, 5, 0},
     {NULL, "2D pictures", "With Internal resolution at 2x or more, how flat pictures (scores, text, the game's own menus) are drawn. Sharp: as finely as the 3D. If thin lines show between their pieces, try Aligned (their corners on the board's own pixels) or Original (as the board draws them).",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(odin_flat), ODIN_FLATS, 3, 0},
 };
@@ -149,8 +149,6 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(ABOUT, "Version", ODIN_VERSION),
     DROP(ABOUT, "BIOS"),
     DROP(ABOUT, "Created by"),
-    DROP(ABOUT, "Check for updates"),
-    DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };
 
 static const StationAdd STATION_ADDS[] = {

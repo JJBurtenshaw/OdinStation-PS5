@@ -1018,6 +1018,11 @@ double vkp_display_hz(void)
     return V.display_hz;
 }
 
+int vkp_screen_height(void)
+{
+    return (int)V.extent.height;
+}
+
 int vkp_framegen_times(void)
 {
     return V.fg_wanted && V.fg_engaged && V.fg_made ? (int)V.fg_n + 1 : 0;

@@ -2131,7 +2131,10 @@ static void apply_odin_options(const Settings *s)
 {
     static const char *const scales[] = {"1", "2", "3", "4"};
     static const char *const flats[] = {"raw", "snap", "native"};
-    set_option("odin_internal_resolution", scales[s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res - 1 : 0]);
+    /* Automatic (0): by the screen's mode, 4x on 4K, 3x on 1440p, 2x below; else Native to 4x (1..4) */
+    const int sh = plat_screen_height();
+    const int scale = s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
+    set_option("odin_internal_resolution", scales[scale - 1]);
     set_option("odin_flat_2d", flats[(unsigned)s->odin_flat % 3]);
 }
 #endif
@@ -4485,6 +4488,10 @@ static void apply_devices_for(bool analog)
     {
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_LIGHTGUN, gun_device - 1));
         SwanStationPS5_log("host: port 1 is a %s", gun_device == 1 ? "GunCon" : "Justifier");
+#if defined(STATION_ODIN)
+        core->set_controller_port_device(1, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_LIGHTGUN, gun_device - 1));
+        SwanStationPS5_log("host: port 2 is one too (Brave Firefighters' second nozzle)");
+#endif
     }
 }
 
