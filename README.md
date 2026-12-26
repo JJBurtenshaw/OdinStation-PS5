@@ -55,6 +55,7 @@ menu on the shelf, with the USA version first where there is one.
 - **Force feedback** on the DualSense's motors: Brave Firefighters' nozzle, the wheel motors of NASCAR Arcade, Speed Up,
   ATV Track, Smashing Drive and Rolling Extreme, the seat and platform motors, and Star Wars Racer's seat
   (Settings > Controls > Vibration).
+- **A Logitech G29 racing wheel**, with force feedback, in the games driven with one ([Racing wheel](#racing-wheel)).
 - **Settings kept**: the operator settings the boards keep in their EEPROM (difficulty, coinage, high scores) are
   saved for each game.
 
@@ -129,6 +130,26 @@ They're kept in `saves/odin-shaders/`, so the next time is smooth.
 | R2 / L2 | Accelerator / brake |
 | Cross, Circle, Square, Triangle, L1, R1 | The game's buttons, named on the game menu's Buttons page |
 | L3 + R3, held | The game menu (Settings > Controls changes it) |
+
+### Racing wheel
+
+A **Logitech G29**, its switch on **PS4**, is player 1's controller in NASCAR Arcade, ATV Track, Smashing Drive, Radikal
+Bikers, Speed Up, Rolling Extreme and Surf Planet. Plug it in and let it finish turning before you start a game. The
+DualSense still works: whichever you moved last drives. Star Wars Racer and the other games leave the wheel alone.
+
+| Wheel | Cabinet |
+|---|---|
+| Wheel | Steering wheel or handlebar |
+| Gas / brake pedal | R2 / L2: accelerator and brake (Rolling Extreme: the right and left brakes) |
+| Right / left paddle | R1 / L1: gear up and down, ATV Track's brake levers, Rolling Extreme's smashes |
+| The wheel's L2 or R2 button | Coin |
+| Options, Cross, Circle, Square, Triangle, D-pad | As on the DualSense |
+| L3 + R3, held | The game menu |
+
+**Force feedback** comes from the game's own wheel motor in NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling
+Extreme; the other two have none, and a light spring centres the wheel. The wheel's rev lights flash for a second when it
+is ready. Settings > Controls > Racing wheel sets the rotation (270 degrees at first), the force (75 %) and its direction,
+or turns the wheel off. Don't run the WheelPad payload at the same time: it takes the wheel over.
 
 ## Logs
 

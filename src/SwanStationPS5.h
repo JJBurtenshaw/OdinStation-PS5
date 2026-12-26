@@ -137,6 +137,10 @@ typedef struct
     int internal_res; /* the core's scale, 1..16 (1 native) */
     int odin_res;     /* OdinStation: the 3D's scale, 0 Automatic (by the screen), 1..4 (1 native); its own, as internal_res was saved as 9 by 1.0.0 */
     int odin_flat;    /* OdinStation: its 2D above 1x: 0 as sharp as the 3D, 1 on the board's pixels, 2 as the board */
+    bool wheel;       /* OdinStation: a Logitech G29 drives the racing games (src/wheel.c) */
+    int wheel_turn;   /* its rotation, lock to lock: 0 180, 1 270, 2 360, 3 540, 4 900 degrees */
+    int wheel_force;  /* its force feedback: 0 off, 1..4 = 25, 50, 75, 100 % */
+    bool wheel_flip;  /* the force the other way */
     int upscale;      /* 1..4: prescale before the final scale */
     int upscale_filter; /* enum UpscaleFilter */
     bool show_fps;

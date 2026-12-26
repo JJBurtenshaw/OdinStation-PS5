@@ -375,7 +375,7 @@ doctor:
 	@printf '%s\n' '==> [doctor] Checking the Linux/WSL host without changing it'
 	@bash tools/doctor.sh
 
-test: test-saturn-db test-unit test-integration test-elevation test-update-check test-self-update test-black-frames test-radv-sync test-stats test-state-save test-stereo test-vr
+test: test-saturn-db test-unit test-integration test-elevation test-update-check test-self-update test-black-frames test-radv-sync test-stats test-state-save test-stereo test-vr test-wheel
 
 .PHONY: test-black-frames
 # CycleStation: test cartridges checked on real consoles, run through CycleStation's bsnes on this PC
@@ -404,6 +404,13 @@ test-black-frames:
 	@mkdir -p build/tests
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Isrc tests/test_black_frames.c -o build/tests/test_black_frames
 	@build/tests/test_black_frames
+
+.PHONY: test-wheel
+# OdinStation: a racing wheel as player 1's (src/wheel.c); the core's side of it: tools/test-odin.sh
+test-wheel:
+	@mkdir -p build/tests
+	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -DSTATION_SYSTEM_ODIN=1 -Isrc tests/test_wheel.c src/wheel.c -o build/tests/test_wheel
+	@build/tests/test_wheel
 
 .PHONY: test-saturn-db
 # YmirStation: src/saturn_db.c (Redump's Saturn list, titles, regions, picture names) on the PC.

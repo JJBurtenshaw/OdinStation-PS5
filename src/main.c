@@ -45,6 +45,9 @@
 #include "ui/sfx.h"
 #include "ui/text.h"
 #include "ui/theme.h"
+#if defined(STATION_ODIN)
+#include "wheel.h"
+#endif
 #if defined(STATION_VR)
 #include "platform/vk/vk_present.h"
 #include "platform/vr/vr.h"
@@ -5645,6 +5648,9 @@ resume:;
         part_end(0, &part_t);
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
+#if defined(STATION_ODIN)
+        wheel_frame(pads, app.game ? &app.settings : NULL, app.screen == SCREEN_GAME); /* a racing wheel, as player 1's */
+#endif
 #if defined(STATION_VR)
         vr_options_hold(pads);
 #endif
@@ -6062,6 +6068,9 @@ resume:;
     SwanStationPS5_log("shutdown: leaving the main loop");
     if (app.game)
         app_stop_game();
+#if defined(STATION_ODIN)
+    wheel_shutdown(); /* its motor let go of before the title goes */
+#endif
     state_save_shutdown();
     config_save(&app.global, app.paths.config);
 #if defined(STATION_VR)

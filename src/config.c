@@ -19,6 +19,9 @@ void config_defaults(Settings *s)
     s->smooth = false; /* sharp pixels; "Smooth final scaling" is opt-in */
     s->internal_res = 9; /* 9x (4K) */
     s->odin_res = 0; /* Automatic: by the screen (4x on 4K, 3x on 1440p, 2x on 1080p) */
+    s->wheel = true;
+    s->wheel_turn = 1;  /* 270 degrees */
+    s->wheel_force = 3; /* 75 % */
     s->cd_speed = 1;
     s->fds_fast_load = true;
     s->nfs_timeout = 2;
@@ -209,6 +212,14 @@ static bool config_apply(Settings *s, const char *path)
             s->odin_res = atoi(value) >= 0 && atoi(value) <= 4 ? atoi(value) : 0;
         else if (strcmp(key, "odin_flat") == 0)
             s->odin_flat = atoi(value) >= 0 && atoi(value) < 3 ? atoi(value) : 0;
+        else if (strcmp(key, "wheel") == 0)
+            s->wheel = as_bool(value);
+        else if (strcmp(key, "wheel_turn") == 0)
+            s->wheel_turn = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 1;
+        else if (strcmp(key, "wheel_force") == 0)
+            s->wheel_force = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 3;
+        else if (strcmp(key, "wheel_flip") == 0)
+            s->wheel_flip = as_bool(value);
         else if (strcmp(key, "internal_res") == 0) /* before 1.2.9: 1..5 = 1x, 2x, 4x, 8x, 16x */
         {
             static const int scales[] = {1, 1, 2, 4, 8, 16};
@@ -798,6 +809,8 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_ODIN)
     fprintf(f, "odin_scale=%d\nodin_flat=%d\n", s->odin_res, s->odin_flat);
+    fprintf(f, "wheel=%d\nwheel_turn=%d\nwheel_force=%d\nwheel_flip=%d\n", s->wheel, s->wheel_turn, s->wheel_force,
+            s->wheel_flip);
 #endif
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
     fprintf(f, "touch_mouse=%d\nrun_ahead=%d\nfast_effects=%d\nframegen=%d\nvideo_mode=%d\nfsr=%d\nframe_pacing=%d\nnostalgia=%d\n", s->touch_mouse, s->run_ahead,

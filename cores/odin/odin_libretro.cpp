@@ -16,7 +16,8 @@
  * each way. Above 1x the two boards drawn on the CPU go to the GPU too, as in Odin (SceneScreen).
  *
  * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
- * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). Not yet: the cabinet link.
+ * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). A racing wheel drives the games with a steering
+ * wheel or a handlebar, turned by their own motor (Wheel). Not yet: the cabinet link.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -466,6 +467,53 @@ struct HikaruBoard final : Board {
 	std::vector<uint32_t> black;
 };
 
+/* Player 1's racing wheel, as the frontend reads it (src/wheel.c, retro_odinstation_wheel), and what its motor is to do
+ * after each frame (retro_odinstation_wheel_feel). `on` while the player drives with it: the steering and the pedals
+ * then come from it, at its own resolution, and the shakes go to it. Its buttons and paddles come with the pad's. */
+struct Wheel {
+	std::atomic<bool> on{ false };
+	std::atomic<int> steer{ 0 };             /* -32767 (left) to 32767 */
+	std::atomic<int> gas{ 0 }, brake{ 0 };   /* 0 to 0xFFFF */
+	std::atomic<bool> paddle_left{ false }, paddle_right{ false };
+	/* a pedal worked as a button (Smashing Drive's, Rolling Extreme's brakes): a quarter down */
+	static constexpr int PRESSED = 0x4000;
+	/* The motor: the force (-1000 to 1000, right positive), the shake (0 to 1000), and whether the game has a motor */
+	std::atomic<int> force{ 0 }, shake{ 0 };
+	std::atomic<bool> motor{ false };
+	/* The cabinet's shakes that aren't its wheel's (a seat, a platform) on the wheel: HEURISTIC, a third of its force */
+	static constexpr int SHAKE_MOST = 330;
+	void rest()
+	{
+		force = shake = 0;
+		motor = false;
+	}
+	/* As Odin's Controls::turn_wheel: the torque of the board's motor, else the command the game gives its drive board */
+	void frame(const Game &game, const Board::Feel &feel)
+	{
+		if (!on)
+			return rest();
+		motor = game.drive_first_output || game.wheel_motor;
+		int torque = 0;
+		if (motor)
+			torque = feel.torque.value_or(game.drive_first_output
+			                                  ? odin::DriveBoard::force_of(odin::DriveBoard::command(
+			                                        feel.outputs, game.drive_first_output))
+			                                  : 0);
+		/* a steering read the other way (its low end on the right) has its motor the other way too */
+		for (const GameControl &control : game.controls)
+			if (control.role == Role::STEER && control.player == 0 && control.low == GameControl::Low::RIGHT)
+				torque = -torque;
+		force = std::clamp(torque * 1000 / odin::DriveBoard::MOST, -1000, 1000);
+		unsigned level = 0;
+		for (const odin::GameOutput &output : game.outputs)
+			if (output.role == odin::GameOutput::Role::RUMBLE && output.player == 0 &&
+			    odin::jvs::output_on(feel.outputs, output.output - 1))
+				level = std::max<unsigned>(
+				    level, output.output <= feel.levels.size() ? feel.levels[output.output - 1] : 255u);
+		shake = static_cast<int>(level) * SHAKE_MOST / 255;
+	}
+} wheel;
+
 /* A shake follows what drives it over about four frames, as a motor speeds up and slows down (Odin's
  * AudioOut::smoothed, HEURISTIC) */
 static uint16_t smoothed(uint16_t was, uint16_t now) { return static_cast<uint16_t>((3 * was + now) / 4); }
@@ -530,8 +578,9 @@ struct Rumble {
 		for (unsigned port = 0; port < 2; port++)
 			set(port, 0, 0);
 	}
-	/* wheel: player 1's wheel (the left stick across), 0 to 65535 */
-	void frame(const Board::Feel &feel, int wheel)
+	/* steering: player 1's (the left stick across), 0 to 65535. While they drive with a racing wheel, their pad is
+	 * still: the wheel shakes instead (Wheel) */
+	void frame(const Board::Feel &feel, int steering)
 	{
 		if (!any)
 			return;
@@ -548,9 +597,9 @@ struct Rumble {
 		const bool own_motor = !drive_output && wheel_motor && feel.torque;
 		const int force = own_motor ? *feel.torque : commanded;
 		if (wheel_was < 0)
-			wheel_was = wheel;
-		wheel_moves[wheel_move++ % wheel_moves.size()] = std::abs(wheel - wheel_was) / 65535.0;
-		wheel_was = wheel;
+			wheel_was = steering;
+		wheel_moves[wheel_move++ % wheel_moves.size()] = std::abs(steering - wheel_was) / 65535.0;
+		wheel_was = steering;
 		const double moved = *std::max_element(wheel_moves.begin(), wheel_moves.end());
 		const uint16_t jolt = own_motor ? odin::DriveBoard::jolt_of(force - force_before, moved, 2)
 		                                : odin::DriveBoard::jolt_of(force - force_was, moved);
@@ -570,6 +619,10 @@ struct Rumble {
 					level = std::max<unsigned>(
 					    level, output.output <= feel.levels.size() ? feel.levels[output.output - 1] : 255u);
 			const uint16_t driven = static_cast<uint16_t>(RUMBLE * level / 255 / FELT_STEP * FELT_STEP);
+			if (!player && wheel.on) {
+				set(player, 0, 0);
+				continue;
+			}
 			set(player, std::max<uint16_t>(driven, player ? 0 : felt_heavy),
 			    std::max<uint16_t>(driven, player ? 0 : felt_light));
 		}
@@ -943,6 +996,10 @@ static bool gun_in(unsigned port)
 
 bool pressed(unsigned port, unsigned id)
 {
+	/* the racing wheel's pedals are R2 and L2 */
+	if (port == 0 && wheel.on && ((id == RETRO_DEVICE_ID_JOYPAD_R2 && wheel.gas >= Wheel::PRESSED) ||
+	                              (id == RETRO_DEVICE_ID_JOYPAD_L2 && wheel.brake >= Wheel::PRESSED)))
+		return true;
 	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
@@ -972,6 +1029,20 @@ static std::string player1_id(const GameControl &control)
 	return control.id;
 }
 
+/* L2 or R2, a control's by its role alone, when the list names it for another one: Rolling Extreme's RIGHT SMASH (on R1)
+ * has L2 by its role, which is LEFT BRAKE's, and braking left smashed right */
+static bool trigger_of_another(const GameControl &control, unsigned id)
+{
+	if (control.pad.empty() || !running || (id != RETRO_DEVICE_ID_JOYPAD_L2 && id != RETRO_DEVICE_ID_JOYPAD_R2))
+		return false;
+	for (const GameControl &other : running->game.controls)
+		if (other.id != control.id && other.player == control.player)
+			for (const std::string &name : other.pad)
+				if (pad_button(name) == id)
+					return true;
+	return false;
+}
+
 bool control_pressed(const GameControl &control)
 {
 	const unsigned port = control.player & 1;
@@ -987,6 +1058,11 @@ bool control_pressed(const GameControl &control)
 	for (const std::string &name : control.pad)
 		if (const std::optional<unsigned> id = pad_button(name); id && pressed(port, *id))
 			return true;
+	/* the racing wheel's paddle the list names for it (ATV Track's brake levers). Not Rolling Extreme's brakes: they
+	 * are on the pedals, as on its Sit Down cabinet, the paddles being its SMASH buttons (L1, R1) */
+	if (port == 0 && wheel.on && button_family != "rollext" &&
+	    ((control.wheel == "paddle_left" && wheel.paddle_left) || (control.wheel == "paddle_right" && wheel.paddle_right)))
+		return true;
 	/* a lever's switches: the D-pad, and its stick pushed past halfway (Virtual-On Force's twin sticks: the left
 	 * lever on the left stick, the right one on the right stick) */
 	const auto pushed = [&](unsigned index, unsigned axis, int sign) {
@@ -1009,7 +1085,7 @@ bool control_pressed(const GameControl &control)
 	if (stick)
 		return true;
 	if (const std::optional<unsigned> id = role_button(control.role))
-		return pressed(port, *id);
+		return !trigger_of_another(control, *id) && pressed(port, *id);
 	return false;
 }
 
@@ -1274,6 +1350,44 @@ extern "C" int retro_odinstation_has_pedals(void)
 	return 0;
 }
 
+/* Whether a racing wheel drives the game: those with a steering wheel or a handlebar (NASCAR Arcade, ATV Track, Smashing
+ * Drive, Radikal Bikers, Speed Up, Rolling Extreme, and Surf Planet's board, steered the same way). Star Wars Racer
+ * stays on the two sticks, its two throttle levers. */
+static bool takes_wheel(const Game &game)
+{
+	if (game.family() == "swracer")
+		return false;
+	for (const GameControl &control : game.controls)
+		if (control.player == 0 && control.type == GameControl::Type::ANALOG && control.role == Role::STEER)
+			return true;
+	return false;
+}
+
+extern "C" int retro_odinstation_takes_wheel(void)
+{
+	return running && takes_wheel(running->game);
+}
+
+/* The wheel now, before each frame: on while player 1 drives with it; steer -32767 to 32767, the pedals 0 to 0xFFFF */
+extern "C" void retro_odinstation_wheel(int on, int steer, int gas, int brake, int paddle_left, int paddle_right)
+{
+	wheel.on = on && retro_odinstation_takes_wheel();
+	wheel.steer = std::clamp(steer, -32767, 32767);
+	wheel.gas = std::clamp(gas, 0, 0xFFFF);
+	wheel.brake = std::clamp(brake, 0, 0xFFFF);
+	wheel.paddle_left = paddle_left != 0;
+	wheel.paddle_right = paddle_right != 0;
+}
+
+/* What its motor is to do: the force -1000 to 1000, right positive, and the shake 0 to 1000. False when the game has no
+ * motor to turn it: the wheel's own spring centres it then */
+extern "C" int retro_odinstation_wheel_feel(int *force, int *shake)
+{
+	*force = wheel.force;
+	*shake = wheel.shake;
+	return wheel.motor;
+}
+
 /* The lines of the board's own picture (480, 432, 384), whatever the internal resolution: the frontend's scanlines and
  * integer scaling go by them (src/main.c, app_draw_game) */
 extern "C" int retro_odinstation_lines(void)
@@ -1304,6 +1418,14 @@ uint16_t channel(const GameControl &control)
 		return static_cast<uint16_t>(std::clamp(over ? 0x8000 - value : 0x8000 + value, 0, 0xFFFF));
 	};
 
+	if (port == 0 && wheel.on)
+		switch (control.role) {
+		case Role::STEER:
+			return static_cast<uint16_t>(std::clamp(over ? 0x8000 - wheel.steer : 0x8000 + wheel.steer, 0, 0xFFFF));
+		case Role::ACCEL: return static_cast<uint16_t>(over ? 0xFFFF - wheel.gas : wheel.gas.load());
+		case Role::BRAKE: return static_cast<uint16_t>(over ? 0xFFFF - wheel.brake : wheel.brake.load());
+		default: break;
+		}
 	if (control.role == Role::GUN_X && gun_in(port))
 		return gun(RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
 	if (control.role == Role::GUN_Y && gun_in(port))
@@ -2359,6 +2481,8 @@ RETRO_API void retro_unload_game(void)
 		running->board->attach_renderer(nullptr);
 	}
 	running.reset();
+	wheel.on = false;
+	wheel.rest();
 	buttons = {};
 	gpu_clock.stop();
 	vk_graphics.reset();
@@ -2395,7 +2519,9 @@ RETRO_API void retro_run(void)
 	read_controls(r);
 	retro_controls_us += us(clock::now() - began);
 	r.board->run_frame();
-	r.rumble.frame(r.board->feel(),
+	const Board::Feel feel = r.board->feel();
+	wheel.frame(r.game, feel);
+	r.rumble.frame(feel,
 	               input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) + 32768);
 	const auto out_at = clock::now();
 	if (r.board->drew() && r.board->handed_over())
