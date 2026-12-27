@@ -36,7 +36,7 @@ int scePadDeviceClassParseData(int handle, const void *data, void *out);
 #define PAD_ALREADY_OPEN 0x80920004u
 #define DATA_CONNECTED 0x4c /* ScePadData: the buttons first, connected here */
 /* The red dial, + and -, as in the wheel's USB report (byte 54 there, WheelSupport's g29_layout.h): the dial pressed
- * (Enter), and a short pulse a click. Not confirmed on the console: each change is logged */
+ * (Enter), and a short pulse a click. Confirmed on the console (its switch on PS5); the first changes are logged */
 #define DATA_DIAL 0x77
 #define DIAL_ENTER 0x01
 #define DIAL_CLOCKWISE 0x02
@@ -186,6 +186,7 @@ static void *reader_main(void *arg)
         }
         bool gas_live = false, brake_live = false, was = false;
         uint8_t dial_was = 0;
+        int waits = 0; /* reads without a report */
         while (atomic_load(&active))
         {
             _Alignas(16) uint8_t data[0x400] = {0};
@@ -224,6 +225,9 @@ static void *reader_main(void *arg)
             {
                 gas_live = brake_live = false;
                 dial_was = 0;
+                if (++waits == 250) /* a second: as it does until it is first touched */
+                    SwanStationPS5_log("[ps5-wheel] no report from it yet (connected %d, valid %d)", data[DATA_CONNECTED],
+                                       parsed[PARSED_VALID]);
             }
             if (now.connected != was)
                 SwanStationPS5_log("[ps5-wheel] %s", now.connected ? "connected" : "disconnected");
