@@ -58,17 +58,20 @@ enum
 void plat_pad_triggers(int port, PlatTrigger l2, PlatTrigger r2);
 int plat_pad_battery(int port); /* 0..100, -1 when unknown */
 #if defined(STATION_ODIN)
-/* A Logitech G29 (ps5_wheel.c; never connected on a PC). It is looked for only while active: a game that takes it runs */
+/* A Logitech G29 (ps5_wheel.c; never connected on a PC). It is looked for only while active: in the
+ * games that take it, and in the menus */
 typedef struct
 {
     bool connected;
     int16_t steer;       /* -32767 (full left) to 32767, over the rotation set */
     uint16_t gas, brake; /* 0 to 65535 */
-    uint32_t buttons;    /* BIT(BTN_*): the paddles L1 and R1, the rim's L2 and R2 Select (the coin); not the pedals */
+    uint32_t buttons;    /* BIT(BTN_*): the paddles L1 and R1, the rim's L2 and R2; not the pedals */
 } PlatWheel;
-void plat_wheel_active(bool on);
-void plat_wheel_settings(int degrees, int force_percent, bool force_reversed); /* lock to lock; 0 % leaves the motor alone */
+void plat_wheel_active(bool on, bool motor); /* motor: a game drives it, not only a menu */
+void plat_wheel_settings(int degrees, int force_percent, bool force_reversed); /* lock to lock; 0 %: a light spring only */
 bool plat_wheel_read(PlatWheel *out); /* false when there's none */
+/* The red dial since the last call: its clicks (clockwise positive), and the presses let go */
+void plat_wheel_dial(int *clicks, int *presses);
 /* Its motor, told each frame (it rests when nothing is said for a quarter of a second): the force -1000 to 1000, right
  * positive; a shake 0 to 1000; the centring spring 0 to 100 %, -1 a light one */
 void plat_wheel_feel(int force, int shake, int spring);

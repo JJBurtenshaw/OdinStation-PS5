@@ -61,13 +61,16 @@ static const Row ODIN_VIBRATION[] = {
 /* A Logitech G29 (src/wheel.c) */
 static const char *const ODIN_WHEEL_TURNS[] = {"180 degrees", "270 degrees", "360 degrees", "540 degrees", "900 degrees"};
 
+static const char *const ODIN_WHEEL_FORCES[] = {"Off", "5%",  "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%",
+                                                "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"};
+
 static const Row ODIN_WHEEL[] = {
-    {"Racing wheel", "Logitech G29", "Drives the games with a wheel or a handlebar (NASCAR Arcade, ATV Track, Smashing Drive, Radikal Bikers, Speed Up, Rolling Extreme and Surf Planet) as player 1, its own switch on PS4. The pedals are {R2} and {L2}, the paddles {R1} and {L1}, and the L2 or R2 button on the wheel drops a coin. Star Wars Racer stays on the controller's two sticks.",
+    {"Racing wheel", "Logitech G29", "Drives the games with a wheel or a handlebar (NASCAR Arcade, ATV Track, Smashing Drive, Radikal Bikers, Speed Up, Rolling Extreme and Surf Planet) as player 1, its own switch on PS4 or PS5. It works the shelf and the menus too. The pedals are {R2} and {L2}, the paddles {R1} and {L1}, and pressing the red dial drops a coin. Star Wars Racer stays on the controller's two sticks.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel), OFF_ON, 2, 0, NULL},
     {NULL, "Wheel rotation", "How far the wheel turns from full left to full right. Less makes the steering quicker; more makes it finer.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_turn), ODIN_WHEEL_TURNS, 5, 0, NULL},
-    {NULL, "Wheel force", "Force feedback: how hard the game's own motor turns the wheel (NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling Extreme). Off leaves the wheel to the console.",
-     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_force), VIBRATIONS, 5, 0, NULL},
+    {NULL, "Wheel force", "Force feedback: how hard the game's own motor turns the wheel (NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling Extreme). Off leaves a light spring. While you play, the wheel's red dial changes it, 5% a click.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_force), ODIN_WHEEL_FORCES, 21, 0, NULL},
     {NULL, "Reverse wheel force", "Turn it on if the wheel pulls away from the road instead of back to the middle.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel_flip), OFF_ON, 2, 0, NULL},
 };

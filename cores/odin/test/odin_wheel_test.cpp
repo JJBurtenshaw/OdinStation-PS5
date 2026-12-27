@@ -94,6 +94,16 @@ int main(int argc, char **argv)
 	CHECK(channel(control("steering_wheel")) == 1, "sgnascar: full left %04x", channel(control("steering_wheel")));
 	retro_odinstation_wheel(0, 0, 0, 0, 0, 0);
 	CHECK(channel(control("steering_wheel")) == 0x8000 - 12345, "sgnascar: the stick");
+	/* the stick steers while the pedals stay the wheel's; for each pedal the further pressed of it and the trigger */
+	retro_odinstation_wheel(2, 20000, 257, 0xFFFF, 0, 0);
+	CHECK(channel(control("steering_wheel")) == 0x8000 - 12345, "sgnascar: the stick over the wheel");
+	CHECK(channel(control("gas_pedal")) == 257 && channel(control("brake_pedal")) == 0xFFFF, "sgnascar: pedals with the stick");
+	retro_odinstation_wheel(1, 0, 0x5000, 0, 0, 0);
+	CHECK(channel(control("gas_pedal")) == 0x5000, "sgnascar: gas past a quarter %04x", channel(control("gas_pedal")));
+	held = { RETRO_DEVICE_ID_JOYPAD_R2 };
+	CHECK(channel(control("gas_pedal")) == 0xFFFF, "sgnascar: the trigger over the pedal");
+	held.clear();
+	retro_odinstation_wheel(0, 0, 0, 0, 0, 0);
 	/* its drive board: 01-3F to the left, 41-7F to the right, as DriveBoard has them */
 	const unsigned first = running->game.drive_first_output;
 	const auto drive = [&](uint8_t command) {

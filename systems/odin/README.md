@@ -135,23 +135,28 @@ They're kept in `saves/odin-shaders/`, so the next time is smooth.
 
 ### Racing wheel
 
-A **Logitech G29**, its switch on **PS4**, is player 1's controller in NASCAR Arcade, ATV Track, Smashing Drive, Radikal
+A **Logitech G29**, its switch on **PS4** or **PS5**, is player 1's controller in NASCAR Arcade, ATV Track, Smashing Drive, Radikal
 Bikers, Speed Up, Rolling Extreme and Surf Planet. Plug it in and let it finish turning before you start a game. The
-DualSense still works: whichever you moved last drives. Star Wars Racer and the other games leave the wheel alone.
+DualSense still works: its stick, pushed past a quarter, steers in the wheel's place, and the further pressed of a pedal
+and its trigger counts. Star Wars Racer and the other games leave the wheel alone.
 
 | Wheel | Cabinet |
 |---|---|
 | Wheel | Steering wheel or handlebar |
 | Gas / brake pedal | R2 / L2: accelerator and brake (Rolling Extreme: the right and left brakes) |
 | Right / left paddle | R1 / L1: gear up and down, ATV Track's brake levers, Rolling Extreme's smashes |
-| The wheel's L2 or R2 button | Coin |
-| Options, Cross, Circle, Square, Triangle, D-pad | As on the DualSense |
+| Red dial, pressed (Enter) | Coin |
+| Red dial, turned | Force feedback, 5 % a click |
+| Options, Cross, Circle, Square, Triangle, L2, R2, D-pad | As on the DualSense |
 | L3 + R3, held | The game menu |
 
 **Force feedback** comes from the game's own wheel motor in NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling
 Extreme; the other two have none, and a light spring centres the wheel. The wheel's rev lights flash for a second when it
-is ready. Settings > Controls > Racing wheel sets the rotation (270 degrees at first), the force (75 %) and its direction,
-or turns the wheel off. Don't run the WheelPad payload at the same time: it takes the wheel over.
+is ready. Settings > Controls > Racing wheel sets the rotation (270 degrees at first), the force (70 %) and its direction,
+or turns the wheel off. Turning the red dial during a game changes the force too: it shows on screen and on the rev
+lights, and is kept for next time.
+
+The wheel's D-pad and buttons also work the shelf, the settings and the game menu: Cross confirms, Circle goes back. Don't run the WheelPad payload at the same time: it takes the wheel over.
 
 ## Logs
 

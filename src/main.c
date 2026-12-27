@@ -1658,6 +1658,36 @@ void app_game_config_path(char *out, size_t size, const Game *g)
     path_join(out, size, dir, file);
 }
 
+#if defined(STATION_ODIN)
+/* A racing wheel as player 1's (wheel.c). Its dial's clicks change the force: at once, and saved 2 s after the last one (or
+ * when the game leaves the screen) */
+static void racing_wheel(PadState *pads)
+{
+    static uint64_t save_at;
+    const bool playing = app.game && app.screen == SCREEN_GAME;
+    const int clicks = wheel_frame(pads, app.game ? &app.settings : &app.global, app.game != NULL, playing);
+    if (clicks)
+    {
+        const int force = wheel_force_turned(app.settings.wheel_force, clicks);
+        app.settings.wheel_force = force;
+        if (!app.game_has_own)
+            app.global.wheel_force = force;
+        char told[64];
+        if (force)
+            snprintf(told, sizeof(told), "Wheel force feedback: %d %%", force * 5);
+        else
+            snprintf(told, sizeof(told), "Wheel force feedback: off");
+        app_toast(told);
+        save_at = plat_ticks_us() + 2000000;
+    }
+    if (save_at && (!playing || plat_ticks_us() >= save_at))
+    {
+        save_at = 0;
+        app_save_settings();
+    }
+}
+#endif
+
 void app_save_settings(void)
 {
     config_save(&app.global, app.paths.config);
@@ -5649,7 +5679,7 @@ resume:;
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
 #if defined(STATION_ODIN)
-        wheel_frame(pads, app.game ? &app.settings : NULL, app.screen == SCREEN_GAME); /* a racing wheel, as player 1's */
+        racing_wheel(pads);
 #endif
 #if defined(STATION_VR)
         vr_options_hold(pads);

@@ -471,7 +471,7 @@ struct HikaruBoard final : Board {
  * after each frame (retro_odinstation_wheel_feel). `on` while the player drives with it: the steering and the pedals
  * then come from it, at its own resolution, and the shakes go to it. Its buttons and paddles come with the pad's. */
 struct Wheel {
-	std::atomic<bool> on{ false };
+	std::atomic<bool> on{ false }, steers{ false }; /* steers: not while the pad's stick does */
 	std::atomic<int> steer{ 0 };             /* -32767 (left) to 32767 */
 	std::atomic<int> gas{ 0 }, brake{ 0 };   /* 0 to 0xFFFF */
 	std::atomic<bool> paddle_left{ false }, paddle_right{ false };
@@ -1368,10 +1368,11 @@ extern "C" int retro_odinstation_takes_wheel(void)
 	return running && takes_wheel(running->game);
 }
 
-/* The wheel now, before each frame: on while player 1 drives with it; steer -32767 to 32767, the pedals 0 to 0xFFFF */
+/* The wheel now, before each frame: on 0 without one, 1 driving, 2 with the pad's stick steering in its place; steer -32767 to 32767, the pedals 0 to 0xFFFF */
 extern "C" void retro_odinstation_wheel(int on, int steer, int gas, int brake, int paddle_left, int paddle_right)
 {
 	wheel.on = on && retro_odinstation_takes_wheel();
+	wheel.steers = wheel.on && on == 1;
 	wheel.steer = std::clamp(steer, -32767, 32767);
 	wheel.gas = std::clamp(gas, 0, 0xFFFF);
 	wheel.brake = std::clamp(brake, 0, 0xFFFF);
@@ -1407,10 +1408,14 @@ uint16_t channel(const GameControl &control)
 	};
 	const auto pedal = [&](unsigned id) {
 		int value = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
-		if (value == 0 && pressed(port, id))
+		if (value == 0 && input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id)) /* (not the wheel's pedal) */
 			value = 0x7FFF;
 		const int word = std::max(value, 0) * 0xFFFF / 0x7FFF;
 		return static_cast<uint16_t>(over ? 0xFFFF - word : word);
+	};
+	const auto further = [&](int foot, unsigned id) {
+		const uint16_t own = static_cast<uint16_t>(over ? 0xFFFF - foot : foot);
+		return over ? std::min(own, pedal(id)) : std::max(own, pedal(id));
 	};
 
 	const auto gun = [&](unsigned id) {
@@ -1421,9 +1426,12 @@ uint16_t channel(const GameControl &control)
 	if (port == 0 && wheel.on)
 		switch (control.role) {
 		case Role::STEER:
+			if (!wheel.steers)
+				break;
 			return static_cast<uint16_t>(std::clamp(over ? 0x8000 - wheel.steer : 0x8000 + wheel.steer, 0, 0xFFFF));
-		case Role::ACCEL: return static_cast<uint16_t>(over ? 0xFFFF - wheel.gas : wheel.gas.load());
-		case Role::BRAKE: return static_cast<uint16_t>(over ? 0xFFFF - wheel.brake : wheel.brake.load());
+		/* the further pressed of the wheel's pedal and the pad's trigger */
+		case Role::ACCEL: return further(wheel.gas, RETRO_DEVICE_ID_JOYPAD_R2);
+		case Role::BRAKE: return further(wheel.brake, RETRO_DEVICE_ID_JOYPAD_L2);
 		default: break;
 		}
 	if (control.role == Role::GUN_X && gun_in(port))

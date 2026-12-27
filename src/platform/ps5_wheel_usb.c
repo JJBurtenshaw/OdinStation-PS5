@@ -115,7 +115,7 @@ static int find(void)
       }
       close(fd);
     }
-  SwanStationPS5_log("wheel: force feedback: no G29 among %d USB devices opened (last error %d%s)", seen, err,
+  SwanStationPS5_log("[ps5-wheel] force feedback: no G29 among %d USB devices opened (last error %d%s)", seen, err,
          err == EPERM || err == EACCES ? ": the app may not have the rights to open USB devices" : "");
   return err;
 }
@@ -131,7 +131,7 @@ static void describe(void)
   g.ugd_config_index = USB_UNCONFIG_INDEX;   /* the current configuration */
   if (ioctl(g_wusb.fd, USB_GET_FULL_DESC, &g) != 0)
   {
-    SwanStationPS5_log("wheel: force feedback: %s: configuration descriptor error %d", g_wusb.path, errno);
+    SwanStationPS5_log("[ps5-wheel] force feedback: %s: configuration descriptor error %d", g_wusb.path, errno);
     return;
   }
   int n = cfg[2] | cfg[3] << 8;   /* wTotalLength */
@@ -164,9 +164,9 @@ static void describe(void)
         g_wusb.out_bytes = output_bytes(rep, r.ucr_actlen, &out_id);
     }
   }
-  SwanStationPS5_log("wheel: force feedback: %s, interrupt OUT %#04x, output report %d of %d bytes (%s)", g_wusb.path,
+  SwanStationPS5_log("[ps5-wheel] force feedback: %s, interrupt OUT %#04x, output report %d of %d bytes (%s)", g_wusb.path,
          g_wusb.ep_out, out_id, g_wusb.out_bytes,
-         out_id == 5 ? "switch on PS4" : out_id == 2 ? "switch on PS5: untested, set it to PS4" : "?");
+         out_id == 5 ? "switch on PS4" : out_id == 2 ? "switch on PS5" : "?");
 }
 
 /* usbfs on the node, with the interrupt OUT endpoint at index 0 */
@@ -174,7 +174,7 @@ static int fs_open(void)
 {
   if (g_wusb.ep_out < 0)
   {
-    SwanStationPS5_log("wheel: force feedback: no interrupt OUT endpoint on a HID interface");
+    SwanStationPS5_log("[ps5-wheel] force feedback: no interrupt OUT endpoint on a HID interface");
     return -1;
   }
   memset(g_wusb.ep, 0, sizeof(g_wusb.ep));
@@ -184,7 +184,7 @@ static int fs_open(void)
   init.ep_index_max = 1;
   if (ioctl(g_wusb.fd, USB_FS_INIT, &init) != 0)
   {
-    SwanStationPS5_log("wheel: force feedback: USB_FS_INIT error %d", errno);
+    SwanStationPS5_log("[ps5-wheel] force feedback: USB_FS_INIT error %d", errno);
     return -1;
   }
   struct usb_fs_open o;
@@ -195,7 +195,7 @@ static int fs_open(void)
   o.ep_no = (uint8_t)g_wusb.ep_out;
   if (ioctl(g_wusb.fd, USB_FS_OPEN, &o) != 0)
   {
-    SwanStationPS5_log("wheel: force feedback: USB_FS_OPEN endpoint %#04x error %d", g_wusb.ep_out, errno);
+    SwanStationPS5_log("[ps5-wheel] force feedback: USB_FS_OPEN endpoint %#04x error %d", g_wusb.ep_out, errno);
     struct usb_fs_uninit u;
     memset(&u, 0, sizeof(u));
     (void)ioctl(g_wusb.fd, USB_FS_UNINIT, &u);

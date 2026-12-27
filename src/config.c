@@ -21,7 +21,7 @@ void config_defaults(Settings *s)
     s->odin_res = 0; /* Automatic: by the screen (4x on 4K, 3x on 1440p, 2x on 1080p) */
     s->wheel = true;
     s->wheel_turn = 1;  /* 270 degrees */
-    s->wheel_force = 3; /* 75 % */
+    s->wheel_force = 14; /* 70 % */
     s->cd_speed = 1;
     s->fds_fast_load = true;
     s->nfs_timeout = 2;
@@ -216,8 +216,10 @@ static bool config_apply(Settings *s, const char *path)
             s->wheel = as_bool(value);
         else if (strcmp(key, "wheel_turn") == 0)
             s->wheel_turn = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 1;
-        else if (strcmp(key, "wheel_force") == 0)
-            s->wheel_force = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 3;
+        else if (strcmp(key, "wheel_strength") == 0) /* in % */
+            s->wheel_force = atoi(value) >= 0 && atoi(value) <= 100 ? atoi(value) / 5 : 14;
+        else if (strcmp(key, "wheel_force") == 0) /* 1.2.0 beta 1's: 0..4, 3 being its standard 75 % */
+            s->wheel_force = atoi(value) >= 0 && atoi(value) < 5 && atoi(value) != 3 ? atoi(value) * 5 : 14;
         else if (strcmp(key, "wheel_flip") == 0)
             s->wheel_flip = as_bool(value);
         else if (strcmp(key, "internal_res") == 0) /* before 1.2.9: 1..5 = 1x, 2x, 4x, 8x, 16x */
@@ -809,7 +811,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_ODIN)
     fprintf(f, "odin_scale=%d\nodin_flat=%d\n", s->odin_res, s->odin_flat);
-    fprintf(f, "wheel=%d\nwheel_turn=%d\nwheel_force=%d\nwheel_flip=%d\n", s->wheel, s->wheel_turn, s->wheel_force,
+    fprintf(f, "wheel=%d\nwheel_turn=%d\nwheel_strength=%d\nwheel_flip=%d\n", s->wheel, s->wheel_turn, s->wheel_force * 5,
             s->wheel_flip);
 #endif
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
