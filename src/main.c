@@ -45,6 +45,9 @@
 #include "ui/sfx.h"
 #include "ui/text.h"
 #include "ui/theme.h"
+#if defined(STATION_ODIN)
+#include "wheel.h"
+#endif
 #if defined(STATION_VR)
 #include "platform/vk/vk_present.h"
 #include "platform/vr/vr.h"
@@ -58,6 +61,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
 #include <SDL2/SDL.h>
 #include <string.h>
 #include <time.h>
@@ -1655,22 +1659,102 @@ void app_game_config_path(char *out, size_t size, const Game *g)
     path_join(out, size, dir, file);
 }
 
+/* What app_save_settings writes: the app's settings and, for a game with its own, the game's */
+typedef struct
+{
+    Settings global, own;
+    bool has_own;
+    char path[SwanStationPS5_PATH_MAX], own_path[SwanStationPS5_PATH_MAX];
+} SettingsSave;
+
+static void settings_save_take(SettingsSave *save)
+{
+    save->global = app.global;
+    str_copy(save->path, sizeof(save->path), app.paths.config);
+    const Game *own_game = app.game ? app.game : app.settings_game;
+    save->has_own = own_game && app.game_has_own;
+    if (!save->has_own)
+        return;
+    char dir[SwanStationPS5_PATH_MAX];
+    path_join(dir, sizeof(dir), app.paths.user, "game-settings");
+    make_dirs(dir);
+    app_game_config_path(save->own_path, sizeof(save->own_path), own_game);
+    save->own = app.settings;
+    for (int i = 0; i < SS_OPT_COUNT; ++i)
+        if (ss_opt_is_bios(i))
+            save->own.ss_opt[i] = SS_OPTS[i].def; /* there is no BIOS per game: the file does not carry it */
+}
+
+static void settings_save_write(const SettingsSave *save)
+{
+    config_save(&save->global, save->path);
+    if (save->has_own)
+        config_save(&save->own, save->own_path);
+}
+
+#if defined(STATION_ODIN)
+/* The force set with the wheel's dial, saved during a game on a thread of its own: the write takes about a frame. The
+ * main thread waits for it before it writes a settings file itself (the game's menu and all that follows it) */
+static SettingsSave wheel_save;
+static pthread_t wheel_save_thread;
+static bool wheel_saving;
+
+static void *wheel_save_main(void *arg)
+{
+    settings_save_write(arg);
+    return NULL;
+}
+
+static void wheel_save_wait(void)
+{
+    if (wheel_saving)
+        pthread_join(wheel_save_thread, NULL);
+    wheel_saving = false;
+}
+
+/* A racing wheel as player 1's (wheel.c). Its dial's clicks change the force: at once, and saved 2 s after the last one (or
+ * when the game leaves the screen) */
+static void racing_wheel(PadState *pads)
+{
+    static uint64_t save_at;
+    const bool playing = app.game && app.screen == SCREEN_GAME;
+    const int clicks = wheel_frame(pads, app.game ? &app.settings : &app.global, app.game != NULL, playing);
+    if (clicks)
+    {
+        const int force = wheel_force_turned(app.settings.wheel_force, clicks);
+        app.settings.wheel_force = force;
+        if (!app.game_has_own)
+            app.global.wheel_force = force;
+        char told[64];
+        if (force)
+            snprintf(told, sizeof(told), "Wheel force feedback: %d %%", force * 5);
+        else
+            snprintf(told, sizeof(told), "Wheel force feedback: off");
+        app_toast(told);
+        save_at = plat_ticks_us() + 2000000;
+    }
+    if (!playing)
+        wheel_save_wait();
+    if (save_at && (!playing || plat_ticks_us() >= save_at))
+    {
+        save_at = 0;
+        wheel_save_wait();
+        settings_save_take(&wheel_save);
+        wheel_saving = playing && pthread_create(&wheel_save_thread, NULL, wheel_save_main, &wheel_save) == 0;
+        if (!wheel_saving)
+            settings_save_write(&wheel_save);
+    }
+}
+#endif
+
 void app_save_settings(void)
 {
-    config_save(&app.global, app.paths.config);
-    const Game *own_game = app.game ? app.game : app.settings_game;
-    if (own_game && app.game_has_own)
-    {
-        char path[SwanStationPS5_PATH_MAX], dir[SwanStationPS5_PATH_MAX];
-        path_join(dir, sizeof(dir), app.paths.user, "game-settings");
-        make_dirs(dir);
-        app_game_config_path(path, sizeof(path), own_game);
-        Settings own = app.settings;
-        for (int i = 0; i < SS_OPT_COUNT; ++i)
-            if (ss_opt_is_bios(i))
-                own.ss_opt[i] = SS_OPTS[i].def; /* there is no BIOS per game: the file does not carry it */
-        config_save(&own, path);
-    }
+#if defined(STATION_ODIN)
+    wheel_save_wait();
+#endif
+    static SettingsSave save;
+    settings_save_take(&save);
+    settings_save_write(&save);
     if (app.global.cover_style != covers_style_loaded ||
         app.global.cover_download != covers_download_loaded || app.global.local_art != covers_local_art_loaded)
         app_restart_covers();
@@ -5645,6 +5729,9 @@ resume:;
         part_end(0, &part_t);
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
+#if defined(STATION_ODIN)
+        racing_wheel(pads);
+#endif
 #if defined(STATION_VR)
         vr_options_hold(pads);
 #endif
@@ -6062,6 +6149,10 @@ resume:;
     SwanStationPS5_log("shutdown: leaving the main loop");
     if (app.game)
         app_stop_game();
+#if defined(STATION_ODIN)
+    wheel_save_wait();
+    wheel_shutdown(); /* its motor let go of before the title goes */
+#endif
     state_save_shutdown();
     config_save(&app.global, app.paths.config);
 #if defined(STATION_VR)

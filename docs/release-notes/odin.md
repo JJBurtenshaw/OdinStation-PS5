@@ -1,3 +1,14 @@
+## 1.2.0
+
+- **Logitech G29 racing wheel** (its switch on PS4 or PS5): steering, pedals, paddles and buttons in NASCAR Arcade, ATV Track,
+  Smashing Drive, Radikal Bikers, Speed Up, Rolling Extreme and Surf Planet. Pressing the red dial drops a coin.
+  Star Wars Racer stays on the controller's two sticks
+- **Force feedback on the wheel**, from the game's own wheel motor, in NASCAR Arcade, Speed Up, ATV Track, Smashing Drive
+  and Rolling Extreme. Turning the red dial during a game changes its strength
+- **The wheel in the menus**: its D-pad and buttons work the shelf, the settings and the game menu
+- **Settings > Controls > Racing wheel**: the rotation, the force, its direction, or the wheel off
+- **Rolling Extreme**: braking left with L2 no longer smashes right as well
+
 ## 1.1.0
 
 - **Internal resolution** (Settings > Display, and for each game): the 3D drawn at 2, 3 or 4 times the board's

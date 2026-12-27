@@ -26,6 +26,12 @@ rcheevos (RetroAchievements)
   MIT License - LICENSE-rcheevos.txt
   https://github.com/RetroAchievements/rcheevos
 
+Logitech G29 support (src/platform/ps5_wheel.c, ps5_wheel_usb.c), from Supermodel-PS5
+  How the console reports the wheel: WheelSupport by Shadow1363 (GPL v3 or later),
+  https://github.com/Shadow1363/WheelSupport, and VIVR by thenayr (GPL v3), https://github.com/thenayr/vivr
+  Force feedback over USB: adapted from VIVR, which follows OmniPad-PS5 (https://github.com/diegobarbosaa/OmniPad-PS5);
+  the wheel's commands as in Linux's hid-lg4ff
+
 SDL 2 - zlib License - https://www.libsdl.org
 Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
   Roboto, Noto Sans JP, IBM Plex Mono;
