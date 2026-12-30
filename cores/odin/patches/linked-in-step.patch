@@ -1,0 +1,267 @@
+--- a/src/odin/host/renderer/hikaru/renderer.cpp
++++ b/src/odin/host/renderer/hikaru/renderer.cpp
+@@ -166,7 +166,7 @@
+ 	/* In the window: the largest rectangle of the shape of the screen of
+ 	 * the hardware that fits, in the middle or in the hole of the bezel
+ 	 * (picture_rect, which the mouse reads too) */
+-	m_card->present(picture_rect(m_frame.window_w, m_frame.window_h, m_frame.hole), m_frame.window_w,
++	m_card->present(m_place ? *m_place : picture_rect(m_frame.window_w, m_frame.window_h, m_frame.hole), m_frame.window_w,
+ 	                m_frame.window_h);
+ 	m_times.part(DrawTimes::PART_SHOWN);
+ 
+--- a/src/odin/host/renderer/hikaru/renderer.hpp
++++ b/src/odin/host/renderer/hikaru/renderer.hpp
+@@ -32,6 +32,7 @@
+ #include <cstdint>
+ #include <functional>
+ #include <memory>
++#include <optional>
+ #include <span>
+ #include <string>
+ #include <string_view>
+@@ -172,6 +173,13 @@
+ 	void begin_frame();
+ 	void take_frame(unsigned frame, unsigned window_w, unsigned window_h, const PictureHole &hole = {});
+ 	void draw_frame();
++	/* OdinStation: the picture goes there in the window, the rest of which
++	 * is left as it is (a split screen) */
++	void set_place(PictureRect place)
++	{
++		m_place = place;
++		m_card->keep_window = true;
++	}
+ 	/* The window has taken the picture of the frame: the times of its
+ 	 * drawing end there. */
+ 	void frame_shown() { m_times.end(); }
+@@ -303,6 +311,7 @@
+ 	HikaruGpu *m_gpu;
+ 	std::span<const uint8_t> m_fb;
+ 	FbWrites *m_fb_writes;
++	std::optional<PictureRect> m_place;
+ 	Options m_options;
+ 
+ 	/* The list the command processor builds, and the one of the frame
+--- a/src/odin/machine/boards/atvtrack/atvtrack.cpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.cpp
+@@ -514,6 +514,9 @@
+ 		m_core.run_dac(60 * SLICES);
+ 		play_dac(SLICES);
+ 		slice++;
++		/* OdinStation: every 0.17 ms */
++		if (m_step && slice % 20 == 0)
++			m_step->meet();
+ 	} while (shown ? m_core.dac_frames() == shown && slice < SLICES * 5 / 4 : slice < SLICES);
+ 	m_frame_slices = slice;
+ 	m_frame++;
+@@ -1147,6 +1150,14 @@
+ 	}
+ }
+ 
++GaelcoLink &AtvTrack::set_memory_link(LinkStep &step)
++{
++	m_link_failed = false;
++	m_link = std::make_unique<GaelcoLink>();
++	m_step = &step;
++	return *m_link;
++}
++
+ bool AtvTrack::set_link(const NetLinkSettings &link)
+ {
+ 	m_link.reset();
+--- a/src/odin/machine/boards/atvtrack/atvtrack.hpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.hpp
+@@ -220,6 +220,9 @@
+ 	 * board leaves its cable unplugged. False when the cable cannot be
+ 	 * opened. */
+ 	bool set_link(const NetLinkSettings &link);
++	/* OdinStation: linked in memory, its frames in step with the others'
++	 * (LinkStep): the programs lose the link when a word takes 10 ms */
++	GaelcoLink &set_memory_link(LinkStep &step);
+ 	/* The cable, as set_link() left it: none unplugged; whether its port
+ 	 * could not be opened */
+ 	const GaelcoLink *link() const { return m_link.get(); }
+@@ -332,6 +335,7 @@
+ 	bool m_motor_clock = false, m_motor_load = false;
+ 	std::array<PlatformSide, 2> m_platform{};
+ 	std::unique_ptr<GaelcoLink> m_link;
++	LinkStep *m_step = nullptr;
+ 	bool m_link_failed = false;
+ 	bool m_motion_platform = false;
+ 	BallSensors m_ball{};
+--- a/src/odin/machine/boards/hikaru/hikaru.cpp
++++ b/src/odin/machine/boards/hikaru/hikaru.cpp
+@@ -961,6 +961,11 @@
+ 
+ 		while (m_sched.take(event)) {
+ 			m_gpu->end_of_line(m_line++);
++			/* OdinStation: every 0.25 ms */
++			if (m_step && m_line % 8 == 0) {
++				netbd_sync();
++				m_step->meet();
++			}
+ 			if (m_line == m_lines_shown) {
+ 				if (m_verbose)
+ 					std::printf(" *** VBLANK-IN  %s ***\n", board_string().c_str());
+--- a/src/odin/machine/boards/hikaru/hikaru.hpp
++++ b/src/odin/machine/boards/hikaru/hikaru.hpp
+@@ -90,6 +90,12 @@
+ 	Hikaru(const Hikaru &) = delete;
+ 	Hikaru &operator=(const Hikaru &) = delete;
+ 
++	/* OdinStation: linked in memory, as this cabinet (1 the master), its
++	 * frames in step with the others' (LinkStep). Before keep_in. */
++	NetMemoryCable &set_memory_link(unsigned cabinet, LinkStep &step);
++	/* The seat of the cabinet waits for the settings the game makes */
++	bool seat_owed() const { return m_seat_owed; }
++
+ 	/* To be set before anything runs. Without a screen nothing is drawn,
+ 	 * without a panel nothing is pressed. */
+ 	void set_screen(Screen *screen) { m_screen = screen; }
+@@ -315,6 +321,8 @@
+ 	 * the other cabinets (netbd_ring.hpp) */
+ 	std::unique_ptr<NetBoardRunner> m_netbd_runner;
+ 	std::unique_ptr<NetCable> m_netbd_cable;
++	std::unique_ptr<NetMemoryCable> m_netbd_memory;	/* OdinStation */
++	LinkStep *m_step = nullptr;
+ 	bool m_netbd_failed = false;	/* its port could not be opened */
+ 	/* [network] of odin.ini, ODIN_NETBD* over it (build_netbd) */
+ 	NetLinkSettings m_link;
+--- a/src/odin/machine/boards/hikaru/hikaru_netbd.cpp
++++ b/src/odin/machine/boards/hikaru/hikaru_netbd.cpp
+@@ -122,6 +122,20 @@
+ 	std::printf("network board: 837-13404, its ring closed on itself\n");
+ }
+ 
++NetMemoryCable &
++Hikaru::set_memory_link(unsigned cabinet, LinkStep &step)
++{
++	m_link = {};
++	m_link.board = NetLinkSettings::Board::RING;
++	m_link.cabinet = cabinet;
++	m_netbd = std::make_unique<NetBoard837_13404>();
++	m_netbd->reset();
++	m_netbd_memory = std::make_unique<NetMemoryCable>(*m_netbd);
++	m_netbd->set_link(m_netbd_memory.get());
++	m_step = &step;
++	return *m_netbd_memory;
++}
++
+ /* What the operator sets in the menus for a link, set at power-on for
+  * the cabinet [network] chooses (Game::Link): COMMUNICATION MODE of the
+  * BOOTROM (SYSTEM ASSIGNMENTS: NO LINK 0, MASTER 1, SLAVE 2), cabinet 1
+--- a/src/odin/machine/cabinet/netbd_ring.hpp
++++ b/src/odin/machine/cabinet/netbd_ring.hpp
+@@ -32,6 +32,7 @@
+ #include <condition_variable>
+ #include <cstdint>
+ #include <deque>
++#include <functional>
+ #include <mutex>
+ #include <string>
+ #include <thread>
+@@ -181,6 +182,105 @@
+ 	std::thread m_receiver, m_sender;
+ };
+ 
++/* OdinStation: machines linked in one program, a thread each, kept in step.
++ * Each meets the others many times a frame, at the same points of its own
++ * time; the last one there passes on what they sent (none runs then), and all
++ * go on. So what a machine reads hangs on no thread's speed. begin with none
++ * running; a machine whose frame is over leaves. */
++class LinkStep {
++public:
++	explicit LinkStep(std::function<void()> pass) : m_pass(std::move(pass)) {}
++	void begin(unsigned machines)
++	{
++		m_running = machines;
++		m_here = 0;
++	}
++	void meet()
++	{
++		std::unique_lock<std::mutex> hold(m_lock);
++
++		if (++m_here >= m_running) {
++			go_on();
++			return;
++		}
++
++		const uint32_t turn = m_turn;
++
++		/* The others are a few microseconds away: a thread put to sleep
++		 * at each step would cost more */
++		hold.unlock();
++		for (unsigned i = 0; i < SPINS; i++) {
++			if (m_turn != turn)
++				return;
++#if defined(__x86_64__)
++			__builtin_ia32_pause();
++#endif
++		}
++		hold.lock();
++		m_wake.wait(hold, [this, turn] { return m_turn != turn; });
++	}
++	void leave()
++	{
++		const std::lock_guard<std::mutex> hold(m_lock);
++
++		m_running--;
++		if (m_running && m_here >= m_running)
++			go_on();
++	}
++
++private:
++	static constexpr unsigned SPINS = 4000;
++
++	void go_on()
++	{
++		m_pass();
++		m_here = 0;
++		m_turn++;
++		m_wake.notify_all();
++	}
++
++	std::function<void()> m_pass;
++	std::mutex m_lock;
++	std::condition_variable m_wake;
++	unsigned m_running = 0, m_here = 0;
++	std::atomic<uint32_t> m_turn{ 0 };
++};
++
++/* OdinStation: the optical cable to a board of the same program, in memory.
++ * The frames sent are passed on when the machines meet (LinkStep), and come
++ * LATENCY clocks after they left: more than a step takes, so never in the
++ * past of the board they come to. */
++class NetMemoryCable : public NetLink {
++public:
++	static constexpr uint64_t LATENCY = 3000;	/* 0.3 ms */
++
++	explicit NetMemoryCable(NetBoard837_13404 &board) : m_board(board) {}
++	void join(NetMemoryCable &next) { m_next = &next; }
++	void send(const NetFrame &frame) override { m_out.push_back(frame); }
++	void clear() { m_out.clear(); }
++	uint64_t sent() const { return m_sent; }
++	/* With neither board running */
++	void pass_on()
++	{
++		for (NetFrame &frame : m_out) {
++			/* the two boards' clocks count from their own starts */
++			const uint64_t apart = m_next->m_board.clocks() - m_board.clocks();
++
++			frame.start += apart;
++			frame.end += apart;
++			m_next->m_board.receive(frame, LATENCY);
++			m_sent++;
++		}
++		m_out.clear();
++	}
++
++private:
++	NetBoard837_13404 &m_board;
++	NetMemoryCable *m_next = nullptr;
++	std::vector<NetFrame> m_out;
++	uint64_t m_sent = 0;
++};
++
+ /* How this cabinet is linked: [network] of odin.ini. none: no board;
+  * loop: its optical ring closed on itself; ring: linked to other Odins,
+  * the previous one coming in on `port`, the next one at `next`

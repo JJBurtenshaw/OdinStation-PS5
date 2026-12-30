@@ -23,7 +23,7 @@
  		m_card.barrier(cb, m_frame, vk::SAMPLED);
 --- a/src/odin/machine/boards/atvtrack/atvtrack.cpp
 +++ b/src/odin/machine/boards/atvtrack/atvtrack.cpp
-@@ -1188,10 +1188,22 @@
+@@ -1188,10 +1188,25 @@
  
  void GaelcoLink::send(uint16_t word)
  {
@@ -34,20 +34,23 @@
  		m_cable->send({ { static_cast<uint8_t>(word), static_cast<uint8_t>(word >> 8) }, 0, 0 });
  }
  
-+void GaelcoLink::pass_on()
++size_t GaelcoLink::pass_on()
 +{
++	const size_t words = m_outbox.size();
++
 +	if (!m_next)
-+		return;
++		return 0;
 +	const std::lock_guard<std::mutex> hold(m_next->m_inbox_lock);
 +
 +	m_next->m_inbox.insert(m_next->m_inbox.end(), m_outbox.begin(), m_outbox.end());
 +	m_outbox.clear();
++	return words;
 +}
 +
  std::optional<uint16_t> GaelcoLink::take()
  {
  	const std::lock_guard<std::mutex> hold(m_inbox_lock);
-@@ -1210,6 +1222,7 @@
+@@ -1210,6 +1225,7 @@
  	const std::lock_guard<std::mutex> hold(m_inbox_lock);
  
  	m_inbox.clear();
@@ -73,8 +76,8 @@
 +	void join(GaelcoLink &next) { m_next = &next; }
 +	/* The words sent in the last frame come to the next cabinet: called
 +	 * for each of them with none running, so that what a cabinet reads
-+	 * does not hang on which thread is ahead */
-+	void pass_on();
++	 * does not hang on which thread is ahead. How many went */
++	size_t pass_on();
  	/* The cabinet on each side plugged in (any thread) */
  	bool previous_linked() const { return m_cable && m_cable->previous_linked(); }
  	bool next_linked() const { return m_cable && m_cable->next_linked(); }

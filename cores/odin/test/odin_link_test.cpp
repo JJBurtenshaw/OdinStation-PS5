@@ -6,6 +6,7 @@
  *
  * ODIN_TEST_SCALE=2 to 4: drawn on this PC's Vulkan at that internal resolution.
  *
+ * ODIN_TEST_NO_CARD=1: nothing is drawn, for the time of the machines alone.
  * ODIN_TEST_GAME=radikalb: that set in place of speedup.
  *
  * The script is "frame:pad:button:frames,..." with a libretro button's number.
@@ -37,7 +38,7 @@ bool environment(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: *static_cast<const char **>(data) = saves.c_str(); return true;
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: return true;
 	case RETRO_ENVIRONMENT_SET_HW_RENDER:
-	case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE: return scale_asked != "1";
+	case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE: return !std::getenv("ODIN_TEST_NO_CARD");
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
 		*static_cast<const retro_hw_render_interface_vulkan **>(data) = &iface;
 		return true;
@@ -132,23 +133,20 @@ int main(int argc, char **argv)
 		scale_asked = scale;
 	if (!retro_load_game(&info))
 		return 1;
-	if (scale_asked != "1") {
+	if (running->board->draws_on_gpu() && !std::getenv("ODIN_TEST_NO_CARD")) {
 		make_card([](void *, const retro_vulkan_image *, uint32_t, const VkSemaphore *, uint32_t) {});
 		vk_context_reset();
 	}
-	uint64_t sent = 0, words = 0;
+	uint64_t words = 0;
 	std::vector<uint64_t> spent;
 	for (now_frame = 0; now_frame < frames; now_frame++) {
 		const auto from = std::chrono::steady_clock::now();
 		retro_run();
 		spent.push_back(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - from).count()));
 		if (running->board->machines() > 1) {
-			auto &first = *static_cast<LinkedBoard *>(running->board.get());
-			for (odin::GaelcoLink *cable : first.cables)
-				for (const uint16_t word : cable->m_inbox) { /* what the frame sent, less its tick */
-					words++;
-					sent += (word & 0x100) != 0;
-				}
+			words = 0;
+			for (unsigned i = 0; i < running->board->machines(); i++)
+				words += static_cast<Cabinet &>(running->board->machine(i)).passed();
 		}
 		if (every && now_frame % every == every - 1) {
 			char name[32];
@@ -165,10 +163,9 @@ int main(int argc, char **argv)
 		}
 	}
 	std::sort(spent.begin(), spent.end());
-	std::printf("%u machines, %ux%u, %zu samples, loudest %.2f; link: %llu words, %llu bytes; a frame %.1f ms (median), %.1f (99%%)\n",
-	            running->board->machines(), last_w, last_h, samples, loudest, static_cast<unsigned long long>(words),
-	            static_cast<unsigned long long>(sent), static_cast<double>(spent[spent.size() / 2]) / 1e3, static_cast<double>(spent[spent.size() * 99 / 100]) / 1e3);
-	const bool linked = running->board->machines() == 1 || sent > 0;
+	std::printf("%u machines, %ux%u, %zu samples, loudest %.2f; link: %llu words or frames; a frame %.1f ms (median), %.1f (99%%)\n",
+	            running->board->machines(), last_w, last_h, samples, loudest, static_cast<unsigned long long>(words), static_cast<double>(spent[spent.size() / 2]) / 1e3, static_cast<double>(spent[spent.size() * 99 / 100]) / 1e3);
+	const bool linked = running->board->machines() == 1 || words > 0;
 	/* each player's own controller has the pedals' trigger effects, and no controller more */
 	const bool has = set ? retro_odinstation_has_pedals(0) : true;
 	bool pedals = true;

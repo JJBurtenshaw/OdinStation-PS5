@@ -139,6 +139,8 @@ void read_look()
 
 struct SceneScreen; /* below, with the card */
 
+struct Running; /* below */
+
 /* A board of Odin's, as the core drives it: the same few calls whichever it is */
 struct Board {
 	virtual ~Board() = default;
@@ -184,16 +186,56 @@ struct Board {
 	PortSwitch coin{}, service{}, test{};
 };
 
+/* A board that can be one of several linked cabinets on a split screen (LinkedBoard) */
+struct Cabinet : Board {
+	/* A link's cable of its own to the next cabinet, in memory. `number`: 1 the first */
+	virtual void link_in_memory(unsigned number, odin::LinkStep &step) = 0;
+	virtual void join(Cabinet &next) = 0;
+	/* What it sent goes on to the next cabinet: with none running */
+	virtual void pass_on() = 0;
+	virtual uint64_t passed() const = 0; /* words or frames, for the tests and the log */
+	/* Its place in the link, in the settings it keeps; false when the game has kept none yet */
+	virtual bool take_place(const Game::Link &, unsigned) { return true; }
+	virtual void load_kept(const std::string &) {}
+	virtual void save_kept(const std::string &) {}
+	/* A frame: before and after it on the caller's thread with none running, the frame itself on a thread of its own */
+	virtual void before_frame() {}
+	virtual void run_machine() = 0;
+	virtual void after_frame(unsigned, unsigned) {} /* the window's size */
+	/* The scene drawn and put there in the window, on one thread at a time; whether the card can draw it */
+	virtual bool on_the_card() const = 0;
+	virtual void draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h) = 0;
+	/* The picture of a frame is drawn while the next one runs (the Hikaru) */
+	virtual bool draws_behind() const { return false; }
+	virtual void read_pads(Running &, unsigned) {}
+	virtual bool reads_pads() const { return false; }
+};
+
 /* Odin's gaelco3d_play.cpp: Radikal Bikers, Speed Up, Surf Planet, Football Power. Its picture is drawn on the CPU */
-struct Gaelco3dBoard final : Board {
+struct Gaelco3dBoard final : Cabinet {
 	Gaelco3dBoard(const Game &game, const std::string &saves);
 	~Gaelco3dBoard() override;
 	void reset() override { board->reset(); }
 	void run_frame() override;
 	/* run_frame's two halves: the board's frame (true: the card is to draw it), which any thread may run, and its scene
 	 * on the card */
-	bool run_machine();
+	void run_machine() override;
 	void draw_scene();
+	bool fine() const { return look.scale > 1 && screen; } /* (the card draws the field) */
+	void link_in_memory(unsigned number, odin::LinkStep &) override { cable = &board->set_memory_link(number); }
+	void join(Cabinet &next) override { cable->join(*static_cast<Gaelco3dBoard &>(next).cable); }
+	void pass_on() override { words += cable->pass_on(); }
+	uint64_t passed() const override { return words; }
+	bool take_place(const Game::Link &link, unsigned value) override
+	{
+		return board->set_eeprom_setting(link.seat_byte, link.seat_shift, link.seat_bits, static_cast<uint8_t>(value));
+	}
+	void load_kept(const std::string &path) override { board->load_kept(path); }
+	void save_kept(const std::string &path) override { board->save_kept(path); }
+	bool on_the_card() const override { return fine(); }
+	void draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h) override;
+	odin::GaelcoLink *cable = nullptr;
+	uint64_t words = 0;
 	/* Above 1x the card draws the fields (Odin's gaelco3d_play.cpp); a game started at 1x asks for no card */
 	bool draws_on_gpu() const override { return look.scale > 1; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
@@ -380,6 +422,13 @@ struct SceneScreen {
 		drawn = true;
 	}
 	void show(bool blank);
+	/* in a part of the window (a split screen), the rest left as it is */
+	void show_at(odin::PictureRect place, unsigned window_w, unsigned window_h)
+	{
+		drawing->keep_window = true;
+		if (drawn)
+			drawing->present(place, window_w, window_h);
+	}
 };
 
 std::string assets_folder, saves_folder; /* the core's assets (the game list, Odin's shader lists), the saves */
@@ -393,8 +442,26 @@ bool vk_set_image();
 /* The time of the last retro_run, for the Hikaru's log lines */
 uint64_t retro_run_us, retro_controls_us, retro_out_us;
 
-struct HikaruBoard final : Board {
-	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves);
+struct HikaruBoard final : Cabinet {
+	/* `number` and `step`: one of linked cabinets (1 the master), which keeps its settings in a folder of its own */
+	HikaruBoard(std::unique_ptr<Hikaru> board, const Game &game, const std::string &saves, unsigned number = 0,
+	            odin::LinkStep *step = nullptr);
+	void link_in_memory(unsigned, odin::LinkStep &) override {} /* (as it is made: its settings hang on it) */
+	void join(Cabinet &next) override { cable->join(*static_cast<HikaruBoard &>(next).cable); }
+	void pass_on() override { cable->pass_on(); }
+	uint64_t passed() const override { return cable->sent(); }
+	/* The game's place is set by Odin once it has made its settings, and the machine is then to start again */
+	bool take_place(const Game::Link &, unsigned) override { return !board->seat_owed(); }
+	void save_kept(const std::string &) override { board->power_off(); }
+	void before_frame() override;
+	void run_machine() override;
+	void after_frame(unsigned window_w, unsigned window_h) override;
+	bool on_the_card() const override { return renderer != nullptr; }
+	void draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h) override;
+	bool draws_behind() const override { return true; }
+	bool reads_pads() const override { return true; }
+	void read_pads(Running &r, unsigned machine) override;
+	odin::NetMemoryCable *cable = nullptr;
 	void reset() override { board->reset(); }
 	/* As Odin's renderer does around each frame (Renderer::begin_frame, take_frame): the GPU's display list starts
 	 * over. Without it the list only grows, by every frame's vertices, until memory runs out (Air Trix: a crash in
@@ -442,8 +509,22 @@ struct HikaruBoard final : Board {
 	bool taken = false;  /* a frame taken from the board (take_frame), to be drawn */
 	bool handed = false; /* this run's picture handed to the host */
 	std::atomic<bool> sent{ false }; /* the drawing's commands sent (vk_send_frame) */
+	/* Linked, another thread draws every machine's picture, one after the other: this one's is to be waited for */
+	std::atomic<bool> to_draw{ false };
+	std::mutex draw_lock;
+	std::condition_variable draw_done;
+	void drawn_now()
+	{
+		const std::lock_guard<std::mutex> hold(draw_lock);
+		to_draw = false;
+		draw_done.notify_all();
+	}
 	void finish()
 	{
+		if (to_draw) {
+			std::unique_lock<std::mutex> hold(draw_lock);
+			draw_done.wait(hold, [this] { return !to_draw; });
+		}
 		if (posted) {
 			drawing->wait();
 			posted = false;
@@ -466,7 +547,11 @@ struct HikaruBoard final : Board {
 	struct Pad final : odin::HikaruPanel {
 		std::vector<GameControl> controls;
 		bool coin_was = false;
+		/* one of linked cabinets: its player's controls, read before the frame (read_pads) */
+		bool linked = false;
+		odin::CabinetInputs read{};
 		void read_inputs(odin::CabinetInputs &inputs) override;
+		void take(odin::CabinetInputs &inputs, Running *r, unsigned machine);
 	} pad;
 	Feel feel() override
 	{
@@ -830,7 +915,8 @@ void Gaelco3dBoard::attach_renderer(odin::HostGraphics *graphics)
 /* A frame as gaelco3d_play.cpp runs it: above 1x the card draws the field, else the board its own picture */
 void Gaelco3dBoard::run_frame()
 {
-	if (!run_machine()) {
+	run_machine();
+	if (!fine()) {
 		leave_card(on_card);
 		return;
 	}
@@ -840,12 +926,10 @@ void Gaelco3dBoard::run_frame()
 	on_card = true;
 }
 
-bool Gaelco3dBoard::run_machine()
+void Gaelco3dBoard::run_machine()
 {
-	const bool fine = look.scale > 1 && screen;
-	board->set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE, false);
+	board->set_gpu(fine(), look.flat == odin::DisplayUpscaleMode::NATIVE, false);
 	board->run_frame();
-	return fine;
 }
 
 void Gaelco3dBoard::draw_scene()
@@ -857,228 +941,22 @@ void Gaelco3dBoard::draw_scene()
 	}
 }
 
-/* Linked cabinets on a split screen, two side by side, three or four in two rows: a Gaelco 3D machine for each player, all running the same game, their
- * link's cables joined in memory (cores/odin/patches/linked-cabinets.patch). A frame runs them side by side, a thread
- * each; then, with none running, the words they sent go on to the next cabinet, and their pictures are drawn one after
- * the other. As Supermodel-PS5's CLinkedModel3.
- *
- * A cabinet's place in the link is a setting in its EEPROM (Game::Link). The first machine's EEPROM is kept, in a file of
- * its own (<saves>/<set>/linked.bin, at first the single machine's), and every machine starts from it with its own place
- * put in. A game that has kept no settings yet writes them first; then the machines start again. */
-struct LinkedBoard final : Board {
-	static constexpr unsigned MOST = 4, GAP = 4; /* the black line between two pictures, in the board's pixels */
-	static constexpr unsigned SETTLED = 60;      /* frames the settings have been there before the machines restart */
-
-	LinkedBoard(const Game &game, const std::string &saves, unsigned players);
-	~LinkedBoard() override;
-	void reset() override;
-	void run_frame() override;
-	bool draws_on_gpu() const override { return look.scale > 1; }
-	void attach_renderer(odin::HostGraphics *graphics) override;
-	bool drew() const override { return on_card; }
-	const std::vector<uint32_t> &picture() const override { return joined; }
-	const std::vector<int16_t> &sound() const override { return mixed; }
-	/* what is on its way between the cabinets is in no state */
-	bool save_state(const std::string &) override { return false; }
-	bool load_state(const std::string &) override { return false; }
-	void set_switches(const std::array<uint16_t, 4> &) override {} /* (each machine's own) */
-	void set_analog(const std::array<uint8_t, 4> &) override {}
-	Feel feel() override { return cabinets[0]->feel(); }
-	unsigned machines() const override { return static_cast<unsigned>(cabinets.size()); }
-	Board &machine(unsigned n) override { return *cabinets[n]; }
-
-private:
-	bool take_places();
-	unsigned columns() const { return 2; }
-	unsigned rows() const { return machines() > 2 ? 2 : 1; }
-	void join_pictures();
-	void mix();
-
-	Game::Link link;
-	std::string kept;
-	std::vector<std::unique_ptr<Gaelco3dBoard>> cabinets;
-	std::vector<odin::GaelcoLink *> cables;
-	std::vector<std::unique_ptr<odin::Worker>> threads; /* of the second machine on: the first runs on the caller's */
-	std::vector<uint32_t> joined;
-	std::vector<std::vector<int16_t>> waiting; /* each machine's sound not mixed yet */
-	std::vector<int16_t> mixed;
-	bool placed = false, on_card = false;
-	unsigned settled = 0;
-	/* for the log */
-	std::vector<uint64_t> board_us;
-	uint64_t total_us = 0, worst_us = 0, frames = 0;
-};
-
-LinkedBoard::LinkedBoard(const Game &game, const std::string &saves, unsigned players) : link(game.link)
+void Gaelco3dBoard::draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h)
 {
-	const std::string alone = kept_path(game, saves);
-	std::error_code error;
-	if (!alone.empty()) {
-		kept = std::filesystem::path(alone).parent_path().string() + "/linked.bin";
-		if (!std::filesystem::exists(kept, error))
-			std::filesystem::copy_file(alone, kept, error);
-	}
-	for (unsigned i = 0; i < players; i++) {
-		cabinets.push_back(std::make_unique<Gaelco3dBoard>(game, "")); /* (keeps nothing itself) */
-		if (!kept.empty())
-			cabinets[i]->board->load_kept(kept);
-		cables.push_back(&cabinets[i]->board->set_memory_link(i + 1));
-		if (i)
-			threads.push_back(std::make_unique<odin::Worker>());
-	}
-	for (unsigned i = 0; i < players; i++)
-		cables[i]->join(*cables[(i + 1) % players]);
-	waiting.resize(players);
-	board_us.resize(players);
-	const Gaelco3dBoard &first = *cabinets[0];
-	width = first.width * columns() + GAP * (columns() - 1);
-	height = first.height * rows() + GAP * (rows() - 1);
-	/* each picture 4:3, whatever its pixels */
-	aspect = 4.0 / 3.0 * width / first.width * first.height / height;
-	fps = first.fps;
-	sample_rate = first.sample_rate;
-	joined.assign(size_t{ width } * height, 0xFF000000u);
-	reset();
-	say(RETRO_LOG_INFO, "linked cabinets: %u machines on a split screen, %s", players,
-	    placed ? "each with its place in the link" : "their places set once the game has kept its settings");
+	draw_scene();
+	screen->show_at(place, window_w, window_h);
 }
 
-LinkedBoard::~LinkedBoard()
-{
-	threads.clear();
-	if (!kept.empty())
-		cabinets[0]->board->save_kept(kept);
-}
-
-/* Each machine's place in the link, in its EEPROM; false when the game has kept no settings there yet */
-bool LinkedBoard::take_places()
-{
-	for (unsigned i = 0; i < machines(); i++)
-		if (!cabinets[i]->board->set_eeprom_setting(link.seat_byte, link.seat_shift, link.seat_bits,
-		                                            static_cast<uint8_t>(link.seat_first + i)))
-			return false;
-	return true;
-}
-
-void LinkedBoard::reset()
-{
-	placed = take_places();
-	settled = 0;
-	for (auto &cabinet : cabinets)
-		cabinet->board->reset();
-}
-
-void LinkedBoard::run_frame()
-{
-	using clock = std::chrono::steady_clock;
-	const auto us = [](clock::duration d) {
-		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
-	};
-	if (!placed) {
-		settled = take_places() ? settled + 1 : 0;
-		if (settled >= SETTLED) {
-			say(RETRO_LOG_INFO, "linked cabinets: the game has kept its settings, the machines start again linked");
-			reset();
-		}
-	}
-
-	bool fine = true;
-	const auto run = [this, &us](unsigned i) {
-		const auto from = clock::now();
-		cabinets[i]->run_machine();
-		board_us[i] = us(clock::now() - from);
-	};
-	const auto began = clock::now();
-	for (unsigned i = 1; i < machines(); i++)
-		threads[i - 1]->post([&run, i] { run(i); });
-	run(0);
-	for (auto &thread : threads)
-		thread->wait();
-	const uint64_t took = us(clock::now() - began);
-
-	/* None runs now */
-	for (odin::GaelcoLink *cable : cables)
-		cable->pass_on();
-	for (const auto &cabinet : cabinets)
-		fine = fine && look.scale > 1 && cabinet->screen;
-	if (fine) {
-		const unsigned s = look.scale, gap = GAP * s, across = odin::SCREEN_WIDTH * s, down = odin::SCREEN_HEIGHT * s;
-		const unsigned w = across * columns() + gap * (columns() - 1), h = down * rows() + gap * (rows() - 1);
-		gpu_clock.begin();
-		vk_card->clear(vk_card->commands(), vk_card->window_image(w, h), VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
-		for (unsigned i = 0; i < machines(); i++) {
-			SceneScreen &screen = *cabinets[i]->screen;
-			cabinets[i]->draw_scene();
-			screen.drawing->keep_window = true;
-			if (screen.drawn)
-				screen.drawing->present({ i % columns() * (across + gap), i / columns() * (down + gap), across, down }, w, h);
-		}
-		on_card = true;
-	} else {
-		leave_card(on_card);
-		join_pictures();
-	}
-	mix();
-
-	total_us += took;
-	worst_us = std::max(worst_us, took);
-	if (++frames == 240) {
-		std::string each;
-		for (const uint64_t one : board_us)
-			each += (each.empty() ? "" : ", ") + std::to_string(one / 1000) + "." + std::to_string(one / 100 % 10);
-		say(RETRO_LOG_INFO, "linked cabinets: %.1f ms a frame for all %u machines (worst %.1f), the last one: %s",
-		    static_cast<double>(total_us) / 240e3, machines(), static_cast<double>(worst_us) / 1e3, each.c_str());
-		total_us = worst_us = frames = 0;
-	}
-}
-
-void LinkedBoard::attach_renderer(odin::HostGraphics *graphics)
-{
-	on_card = false;
-	for (auto &cabinet : cabinets)
-		cabinet->attach_renderer(graphics);
-}
-
-void LinkedBoard::join_pictures()
-{
-	const unsigned each = cabinets[0]->width, high = cabinets[0]->height;
-	for (unsigned i = 0; i < machines(); i++) {
-		const std::vector<uint32_t> &from = cabinets[i]->picture();
-		if (from.size() < size_t{ each } * high)
-			continue;
-		const size_t at = size_t{ i / columns() } * (high + GAP) * width + i % columns() * (each + GAP);
-		for (unsigned y = 0; y < high; y++)
-			std::copy_n(from.begin() + size_t{ y } * each, each, joined.begin() + static_cast<std::ptrdiff_t>(at + size_t{ y } * width));
-	}
-}
-
-/* Every machine's sound together, quieter with more of them (Supermodel-PS5's level): in a race they play the same
- * music, which adds up fully, over engines that don't */
-void LinkedBoard::mix()
-{
-	size_t ready = SIZE_MAX;
-	for (unsigned i = 0; i < machines(); i++) {
-		const std::vector<int16_t> &sound = cabinets[i]->sound();
-		waiting[i].insert(waiting[i].end(), sound.begin(), sound.end());
-		ready = std::min(ready, waiting[i].size() & ~size_t{ 1 });
-	}
-	const float level = std::pow(static_cast<float>(machines()), -0.75f);
-	mixed.resize(ready);
-	for (size_t n = 0; n < ready; n++) {
-		int sum = 0;
-		for (const auto &sound : waiting)
-			sum += sound[n];
-		mixed[n] = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(static_cast<float>(sum) * level)), -32768, 32767));
-	}
-	for (auto &sound : waiting)
-		sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(ready));
-}
+/* The most machines on a split screen (LinkedBoard), and the black line between two pictures, in the board's pixels */
+constexpr unsigned LINKED_MOST = 4, LINKED_GAP = 4;
 
 /* The most cabinets of a set that are linked on a split screen, 1 for none. Not each game's other versions: their
  * settings may be kept elsewhere. radikalb and surfplnt are still to be tried with their ROMs, before a release */
 static unsigned most_linked(const std::string &set)
 {
-	static const std::pair<const char *, unsigned> sets[] = { { "speedup", LinkedBoard::MOST }, { "radikalb", 2 }, { "surfplnt", 2 } };
+	static const std::pair<const char *, unsigned> sets[] = { { "speedup", LINKED_MOST }, { "radikalb", 2 }, { "surfplnt", 2 },
+		                                                      { "smashdrv", 2 }, { "atvtrack", 2 }, { "sgnascar", LINKED_MOST },
+		                                                      { "swracer", LINKED_MOST }, { "von4", LINKED_MOST }, { "pharrier", 2 } };
 	for (const auto &[name, most] : sets)
 		if (set == name)
 			return most;
@@ -1091,7 +969,7 @@ static unsigned linked_players(const Game &game)
 	retro_variable asked{ "odin_linked_players", nullptr };
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &asked) || !asked.value)
 		return 1;
-	const unsigned players = static_cast<unsigned>(std::clamp(std::atoi(asked.value), 1, static_cast<int>(LinkedBoard::MOST)));
+	const unsigned players = static_cast<unsigned>(std::clamp(std::atoi(asked.value), 1, static_cast<int>(LINKED_MOST)));
 	if (players < 2 || !game.link.cabinets)
 		return 1;
 	return std::min({ players, game.link.cabinets, most_linked(game.name) });
@@ -1791,14 +1669,26 @@ uint8_t adc(const std::array<uint8_t, 2> &span, uint16_t value)
 	return static_cast<uint8_t>(span[0] + (span[1] - span[0]) * (value / 65535.0) + 0.5);
 }
 
-HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const std::string &saves) : board(std::move(made))
+HikaruBoard::HikaruBoard(std::unique_ptr<Hikaru> made, const Game &game, const std::string &saves, unsigned number,
+                         odin::LinkStep *step)
+	: board(std::move(made))
 {
+	if (step)
+		cable = &board->set_memory_link(number, *step);
+	pad.linked = step != nullptr;
 	pad.controls = game.controls;
 	board->set_panel(&pad);
 	screen.owner = this;
 	board->set_screen(&screen);
-	if (!saves.empty())
-		board->keep_in(odin::SaveFolder(saves + "/" + game.name));
+	if (!saves.empty()) {
+		std::string folder = saves + "/" + game.name;
+		if (step) {
+			std::error_code error;
+			folder += "/linked-" + std::to_string(number);
+			std::filesystem::create_directories(folder, error);
+		}
+		board->keep_in(odin::SaveFolder(folder));
+	}
 	board->reset();
 	width = odin::SCREEN_WIDTH;
 	height = odin::SCREEN_HEIGHT;
@@ -1887,6 +1777,41 @@ void HikaruBoard::run_frame()
 	last_board_us = ran_us;
 	if (times.frames == 240)
 		tell_times();
+}
+
+/* One of linked cabinets: LinkedBoard draws the frame taken last while the machines run the next */
+void HikaruBoard::before_frame()
+{
+	if (!renderer) {
+		board->gpu().antarctic().begin_list();
+		return;
+	}
+	renderer->begin_frame();
+}
+
+void HikaruBoard::run_machine()
+{
+	board->run_frame();
+	finish();
+}
+
+void HikaruBoard::after_frame(unsigned window_w, unsigned window_h)
+{
+	if (!renderer) {
+		board->gpu().antarctic().end_open_mesh();
+		return;
+	}
+	if (taken)
+		renderer->frame_shown();
+	renderer->take_frame(board->frame(), window_w, window_h);
+	taken = true;
+}
+
+void HikaruBoard::draw_at(odin::PictureRect place, unsigned, unsigned)
+{
+	renderer->set_place(place);
+	renderer->draw_frame();
+	drawn_now();
 }
 
 /* A line in the log for the last 240 frames: where the time of a frame went, and the mesh programs compiled while
@@ -2143,7 +2068,7 @@ bool Board::handed_over() { return vk_hand_over(); }
  * (REF. 010131). Two SH-4s through Odin's code generation; the Neon 250's scenes drawn by Odin's Vulkan drawing
  * (draw_pmx) on the host's GPU, as the Hikaru's. Its sound: the DAC's left and right (the woofer channel is not mixed
  * in yet). Gaelco Football's ball: kicked with the right stick (read_controls). */
-struct PmxBoard final : Board {
+struct PmxBoard final : Cabinet {
 	PmxBoard(const Game &game, const std::string &saves);
 	~PmxBoard() override
 	{
@@ -2180,6 +2105,25 @@ struct PmxBoard final : Board {
 	bool draws_on_gpu() const override { return true; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
 	bool drew() const override { return screen.drawing != nullptr; }
+	void link_in_memory(unsigned, odin::LinkStep &step) override { cable = &board->set_memory_link(step); }
+	void join(Cabinet &next) override { cable->join(*static_cast<PmxBoard &>(next).cable); }
+	void pass_on() override { words += cable->pass_on(); }
+	uint64_t passed() const override { return words; }
+	bool take_place(const Game::Link &link, unsigned value) override
+	{
+		return link.seat_in == Game::Link::In::FLASH
+		           ? board->set_flash_setting(link.seat_byte, link.seat_shift, link.seat_bits, static_cast<uint8_t>(value))
+		           : board->set_nand_setting(link.seat_byte, link.seat_shift, link.seat_bits, static_cast<uint8_t>(value));
+	}
+	void load_kept(const std::string &path) override { board->load_kept(path); }
+	void save_kept(const std::string &path) override { board->save_kept(path); }
+	void run_machine() override;
+	void draw_scene();
+	bool on_the_card() const override { return screen.drawing != nullptr; }
+	void draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h) override;
+	odin::GaelcoLink *cable = nullptr;
+	uint64_t words = 0;
+	odin::PmxScene scene; /* of the last frame, until it is drawn */
 
 	static constexpr unsigned VOLUME_FROM = 60, VOLUME_DOWN_FRAMES = 200, VOLUME_GAP = 10, VOLUME_UP_STANDARD = 147;
 	Feel feel() override;
@@ -2303,7 +2247,7 @@ Board::Feel PmxBoard::feel()
 
 /* A frame as atvtrack_play.cpp runs it: the board's frame, then its scene drawn when it rendered one, and the
  * picture into the card's window image at the internal resolution (black while the DAC blanks) */
-void PmxBoard::run_frame()
+void PmxBoard::run_machine()
 {
 	/* Native needs geometry shaders: Snap without them, as Odin's play loop */
 	odin::Drawing *const drawing = screen.drawing.get();
@@ -2312,15 +2256,333 @@ void PmxBoard::run_frame()
 	                                                                                     : look.flat;
 	board->set_look(look.scale, static_cast<unsigned>(flat), drawing && drawing->sorts_per_pixel());
 	board->run_frame();
-	odin::PmxScene scene = board->take_scene();
-	if (!drawing || !vk_card)
-		return;
-	gpu_clock.begin();
+	scene = board->take_scene();
+}
+
+void PmxBoard::draw_scene()
+{
 	if (scene.rendered) {
 		screen.size();
-		drawing->draw_pmx(scene, 1);
+		screen.drawing->draw_pmx(scene, 1);
 	}
+}
+
+void PmxBoard::run_frame()
+{
+	run_machine();
+	if (!screen.drawing || !vk_card)
+		return;
+	gpu_clock.begin();
+	draw_scene();
 	screen.show(board->dac_blanked());
+}
+
+void PmxBoard::draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h)
+{
+	draw_scene();
+	if (!board->dac_blanked())
+		screen.show_at(place, window_w, window_h);
+}
+
+/* Linked cabinets on a split screen, two side by side, three or four in two rows: a machine for each player, all running
+ * the same game, their link's cables joined in memory (cores/odin/patches/linked-*.patch). A frame runs them side by side,
+ * a thread each. The Gaelco 3D machines exchange what they sent between the frames; the others' programs don't wait that
+ * long, and meet many times a frame (LinkStep). Their pictures are drawn one after the other, the Hikaru's while the
+ * machines run the next frame. As Supermodel-PS5's CLinkedModel3.
+ *
+ * A cabinet's place in the link is a setting the game keeps (Game::Link). Gaelco's first machine's settings are kept in a
+ * file of their own (<saves>/<set>/linked.bin, at first the single machine's), and every machine starts from it with its
+ * own place put in; each Hikaru has a folder of its own (<saves>/<set>/linked-<n>). A game that has kept no settings yet
+ * writes them first; then the machines start again. */
+struct LinkedBoard final : Board {
+	static constexpr unsigned SETTLED = 60; /* frames the settings have been there before the machines restart */
+
+	using Make = std::function<std::unique_ptr<Cabinet>(unsigned number, odin::LinkStep &step)>;
+	/* `file`: where Gaelco's settings are kept; `make` may give none */
+	LinkedBoard(const Game &game, const std::string &file, unsigned players, const Make &make);
+	~LinkedBoard() override;
+	bool made() const { return !cabinets.empty(); }
+	void reset() override;
+	void run_frame() override;
+	bool draws_on_gpu() const override { return cabinets[0]->draws_on_gpu(); }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return on_card; }
+	bool handed_over() override { return cabinets[0]->draws_behind() ? handed : Board::handed_over(); }
+	const std::vector<uint32_t> &picture() const override { return joined; }
+	const std::vector<int16_t> &sound() const override { return mixed; }
+	/* what is on its way between the cabinets is in no state */
+	bool save_state(const std::string &) override { return false; }
+	bool load_state(const std::string &) override { return false; }
+	void set_switches(const std::array<uint16_t, 4> &) override {} /* (each machine's own) */
+	void set_analog(const std::array<uint8_t, 4> &) override {}
+	Feel feel() override { return cabinets[0]->feel(); }
+	unsigned machines() const override { return static_cast<unsigned>(cabinets.size()); }
+	Board &machine(unsigned n) override { return *cabinets[n]; }
+
+private:
+	bool take_places();
+	unsigned columns() const { return 2; }
+	unsigned rows() const { return machines() > 2 ? 2 : 1; }
+	void run_machines();
+	void draw(unsigned scale);
+	void draw_behind();
+	void join_pictures();
+	void mix();
+	void pass_on()
+	{
+		for (const auto &cabinet : cabinets)
+			cabinet->pass_on();
+	}
+	unsigned window_w(unsigned scale) const { return (odin::SCREEN_WIDTH * columns() + LINKED_GAP * (columns() - 1)) * scale; }
+	unsigned window_h(unsigned scale) const { return (odin::SCREEN_HEIGHT * rows() + LINKED_GAP * (rows() - 1)) * scale; }
+
+	Game::Link link;
+	std::string kept;
+	odin::LinkStep step;
+	std::vector<std::unique_ptr<Cabinet>> cabinets;
+	std::vector<std::unique_ptr<odin::Worker>> threads; /* of the second machine on: the first runs on the caller's */
+	std::unique_ptr<odin::Worker> drawing;              /* draws behind the machines */
+	std::vector<uint32_t> joined;
+	std::vector<std::vector<int16_t>> waiting; /* each machine's sound not mixed yet */
+	std::vector<int16_t> mixed;
+	bool placed = false, on_card = false;
+	unsigned settled = 0;
+	unsigned taken_scale = 0; /* of the frames taken, to be drawn behind the next (0: none) */
+	bool handed = false;
+	std::atomic<bool> sent{ false };
+	/* for the log */
+	std::vector<uint64_t> board_us;
+	uint64_t total_us = 0, worst_us = 0, frames = 0, all_us = 0, draw_us = 0;
+};
+
+LinkedBoard::LinkedBoard(const Game &game, const std::string &file, unsigned players, const Make &make)
+	: link(game.link), step([this] { pass_on(); })
+{
+	std::error_code error;
+	if (!file.empty()) {
+		kept = std::filesystem::path(file).parent_path().string() + "/linked.bin";
+		if (!std::filesystem::exists(kept, error))
+			std::filesystem::copy_file(file, kept, error);
+	}
+	for (unsigned i = 0; i < players; i++) {
+		std::unique_ptr<Cabinet> cabinet = make(i + 1, step);
+		if (!cabinet) {
+			cabinets.clear();
+			return;
+		}
+		if (!kept.empty())
+			cabinet->load_kept(kept);
+		cabinet->link_in_memory(i + 1, step);
+		cabinets.push_back(std::move(cabinet));
+		if (i)
+			threads.push_back(std::make_unique<odin::Worker>());
+	}
+	for (unsigned i = 0; i < players; i++)
+		cabinets[i]->join(*cabinets[(i + 1) % players]);
+	if (cabinets[0]->draws_behind())
+		drawing = std::make_unique<odin::Worker>();
+	waiting.resize(players);
+	board_us.resize(players);
+	const Cabinet &first = *cabinets[0];
+	width = first.width * columns() + LINKED_GAP * (columns() - 1);
+	height = first.height * rows() + LINKED_GAP * (rows() - 1);
+	/* each picture 4:3, whatever its pixels */
+	aspect = 4.0 / 3.0 * width / first.width * first.height / height;
+	fps = first.fps;
+	sample_rate = first.sample_rate;
+	joined.assign(size_t{ width } * height, 0xFF000000u);
+	reset();
+	say(RETRO_LOG_INFO, "linked cabinets: %u machines on a split screen, %s", players,
+	    placed ? "each with its place in the link" : "their places set once the game has kept its settings");
+}
+
+LinkedBoard::~LinkedBoard()
+{
+	threads.clear();
+	drawing.reset();
+	if (cabinets.empty())
+		return;
+	if (cabinets[0]->reads_pads()) /* the Hikaru: a folder each */
+		for (const auto &cabinet : cabinets)
+			cabinet->save_kept("");
+	else if (!kept.empty())
+		cabinets[0]->save_kept(kept);
+}
+
+/* Each machine's place in the link, in its settings; false when the game has kept none there yet */
+bool LinkedBoard::take_places()
+{
+	if (link.seat_in == Game::Link::In::NONE)
+		return true;
+	bool all = true;
+	for (unsigned i = 0; i < machines(); i++)
+		all = cabinets[i]->take_place(link, link.seat_first + i) && all;
+	return all;
+}
+
+void LinkedBoard::reset()
+{
+	placed = take_places();
+	settled = 0;
+	for (auto &cabinet : cabinets)
+		cabinet->reset();
+}
+
+void LinkedBoard::run_machines()
+{
+	using clock = std::chrono::steady_clock;
+	const auto run = [this](unsigned i) {
+		const auto from = clock::now();
+		cabinets[i]->run_machine();
+		step.leave();
+		board_us[i] = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - from).count());
+	};
+	step.begin(machines());
+	for (unsigned i = 1; i < machines(); i++)
+		threads[i - 1]->post([&run, i] { run(i); });
+	run(0);
+	for (auto &thread : threads)
+		thread->wait();
+	pass_on();
+}
+
+void LinkedBoard::run_frame()
+{
+	using clock = std::chrono::steady_clock;
+	const auto us = [](clock::duration d) {
+		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
+	};
+	if (!placed) {
+		settled = take_places() ? settled + 1 : 0;
+		if (settled >= SETTLED) {
+			say(RETRO_LOG_INFO, "linked cabinets: the game has kept its settings, the machines start again linked");
+			reset();
+		}
+	}
+
+	const auto began = clock::now();
+	bool fine = true;
+	for (const auto &cabinet : cabinets)
+		fine = fine && cabinet->on_the_card();
+	uint64_t took;
+	if (fine && cabinets[0]->draws_behind()) {
+		draw_behind();
+		took = us(clock::now() - began);
+		on_card = true;
+	} else {
+		for (const auto &cabinet : cabinets)
+			cabinet->before_frame();
+		run_machines();
+		took = us(clock::now() - began);
+		for (const auto &cabinet : cabinets)
+			cabinet->after_frame(0, 0);
+		if (fine) {
+			draw(look.scale);
+			on_card = true;
+		} else {
+			leave_card(on_card);
+			join_pictures();
+		}
+	}
+	mix();
+
+	total_us += took;
+	all_us += us(clock::now() - began);
+	worst_us = std::max(worst_us, took);
+	if (++frames == 240) {
+		std::string each;
+		for (const uint64_t one : board_us)
+			each += (each.empty() ? "" : ", ") + std::to_string(one / 1000) + "." + std::to_string(one / 100 % 10);
+		say(RETRO_LOG_INFO, "linked cabinets: %.1f ms a frame for all %u machines (worst %.1f), the last one: %s; with the pictures %.1f%s",
+		    static_cast<double>(total_us) / 240e3, machines(), static_cast<double>(worst_us) / 1e3, each.c_str(),
+		    static_cast<double>(all_us) / 240e3,
+		    drawing ? (", drawing them " + std::to_string(draw_us / 240000) + "." + std::to_string(draw_us / 24000 % 10)).c_str() : "");
+		total_us = worst_us = frames = all_us = draw_us = 0;
+	}
+}
+
+/* Every machine's scene, one after the other into the window's image */
+void LinkedBoard::draw(unsigned scale)
+{
+	const unsigned w = window_w(scale), h = window_h(scale), gap = LINKED_GAP * scale;
+	const unsigned across = odin::SCREEN_WIDTH * scale, down = odin::SCREEN_HEIGHT * scale;
+	gpu_clock.begin();
+	vk_card->clear(vk_card->commands(), vk_card->window_image(w, h), VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
+	for (unsigned i = 0; i < machines(); i++)
+		cabinets[i]->draw_at({ i % columns() * (across + gap), i / columns() * (down + gap), across, down }, w, h);
+}
+
+/* The Hikaru's frame: the pictures of the last one drawn while the machines run this one, as HikaruBoard::run_frame. A
+ * machine that writes its texture RAM waits for its own picture alone (finish) */
+void LinkedBoard::draw_behind()
+{
+	const bool drawn = taken_scale != 0;
+	sent = false;
+	for (const auto &cabinet : cabinets) {
+		auto &hikaru = static_cast<HikaruBoard &>(*cabinet);
+		hikaru.renderer->set_upscale_mode(look.flat);
+		hikaru.renderer->set_scale(look.scale);
+		hikaru.to_draw = drawn;
+	}
+	if (drawn)
+		drawing->post([this] {
+			const auto from = std::chrono::steady_clock::now();
+			draw(taken_scale);
+			sent = vk_send_frame();
+			draw_us += static_cast<uint64_t>(
+			    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - from).count());
+		});
+	for (const auto &cabinet : cabinets)
+		cabinet->before_frame();
+	run_machines();
+	drawing->wait();
+	handed = drawn && sent && vk_set_image();
+	taken_scale = look.scale;
+	for (const auto &cabinet : cabinets)
+		cabinet->after_frame(window_w(taken_scale), window_h(taken_scale));
+}
+
+void LinkedBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	on_card = handed = false;
+	taken_scale = 0;
+	for (auto &cabinet : cabinets)
+		cabinet->attach_renderer(graphics);
+}
+
+void LinkedBoard::join_pictures()
+{
+	const unsigned each = cabinets[0]->width, high = cabinets[0]->height;
+	for (unsigned i = 0; i < machines(); i++) {
+		const std::vector<uint32_t> &from = cabinets[i]->picture();
+		if (from.size() < size_t{ each } * high)
+			continue;
+		const size_t at = size_t{ i / columns() } * (high + LINKED_GAP) * width + i % columns() * (each + LINKED_GAP);
+		for (unsigned y = 0; y < high; y++)
+			std::copy_n(from.begin() + size_t{ y } * each, each, joined.begin() + static_cast<std::ptrdiff_t>(at + size_t{ y } * width));
+	}
+}
+
+/* Every machine's sound together, quieter with more of them (Supermodel-PS5's level): in a race they play the same
+ * music, which adds up fully, over engines that don't */
+void LinkedBoard::mix()
+{
+	size_t ready = SIZE_MAX;
+	for (unsigned i = 0; i < machines(); i++) {
+		const std::vector<int16_t> &sound = cabinets[i]->sound();
+		waiting[i].insert(waiting[i].end(), sound.begin(), sound.end());
+		ready = std::min(ready, waiting[i].size() & ~size_t{ 1 });
+	}
+	const float level = std::pow(static_cast<float>(machines()), -0.75f);
+	mixed.resize(ready);
+	for (size_t n = 0; n < ready; n++) {
+		int sum = 0;
+		for (const auto &sound : waiting)
+			sum += sound[n];
+		mixed[n] = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(static_cast<float>(sum) * level)), -32768, 32767));
+	}
+	for (auto &sound : waiting)
+		sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(ready));
 }
 
 /* The JVS cabinet from the pads: a player word's high byte START, SERVICE, UP, DOWN, LEFT, RIGHT, PUSH1, PUSH2 and
@@ -2329,14 +2591,34 @@ void PmxBoard::run_frame()
  * game took its SERVICE as a free credit. */
 void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 {
+	if (linked) {
+		in = read;
+		read.jvs_coin[0] = 0; /* (one coin a drop) */
+		return;
+	}
+	take(in, nullptr, 0);
+}
+
+bool start_pressed(Running &r, unsigned machine, bool down);
+
+void HikaruBoard::read_pads(Running &r, unsigned machine)
+{
+	const int coin = pad.read.jvs_coin[0]; /* dropped, the board has not looked yet */
+	pad.take(pad.read, &r, machine);
+	pad.read.jvs_coin[0] = pad.read.jvs_coin[0] || coin;
+}
+
+/* `r`: a linked cabinet's, from its own player's pad */
+void HikaruBoard::Pad::take(odin::CabinetInputs &in, Running *r, unsigned machine)
+{
 	in = {};
 	for (uint16_t &channel : in.jvs_analog)
 		channel = 0x8000;
-	const bool coin = pressed(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT);
+	const bool coin = pressed(machine, RETRO_DEVICE_ID_JOYPAD_SELECT) || (!r && pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT));
 	in.jvs_coin[0] = coin && !coin_was;
 	coin_was = coin;
 	bool service = false;
-	if (test_button.frame(service))
+	if (machine == 0 && test_button.frame(service))
 		in.jvs_system |= 0x80;
 	if (service)
 		in.jvs_player[0] |= 0x4000;
@@ -2352,7 +2634,10 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 					in.jvs_player[sw.player & 1] |= sw.mask;
 			continue;
 		}
-		if (control.button.mask && control_pressed(control))
+		bool down = control.button.mask && control_pressed(control);
+		if (r && control.button.mask && control.role == Role::START)
+			down = start_pressed(*r, machine, down);
+		if (down)
 			in.jvs_player[control.button.player & 1] |= control.button.mask;
 	}
 }
@@ -2462,7 +2747,11 @@ void read_controls(Running &r)
 	r.start_taken = false;
 	for (unsigned i = 0; i < r.board->machines(); i++) {
 		machine_pad = i;
-		read_machine(r, r.board->machine(i), i);
+		if (auto *const cabinet = r.board->machines() > 1 ? static_cast<Cabinet *>(&r.board->machine(i)) : nullptr;
+		    cabinet && cabinet->reads_pads())
+			cabinet->read_pads(r, i);
+		else
+			read_machine(r, r.board->machine(i), i);
 	}
 	machine_pad = 0;
 }
@@ -2610,8 +2899,8 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 	info->geometry.base_height = board ? board->height : Gaelco3d::HEIGHT;
 	/* room for every internal resolution, so that changing it asks the host for nothing */
 	const unsigned machines = board ? board->machines() : 1;
-	info->geometry.max_width = (odin::SCREEN_WIDTH * (machines > 1 ? 2 : 1) + (machines > 1 ? LinkedBoard::GAP : 0)) * Look::MOST;
-	info->geometry.max_height = (odin::SCREEN_HEIGHT * (machines > 2 ? 2 : 1) + (machines > 2 ? LinkedBoard::GAP : 0)) * Look::MOST;
+	info->geometry.max_width = (odin::SCREEN_WIDTH * (machines > 1 ? 2 : 1) + (machines > 1 ? LINKED_GAP : 0)) * Look::MOST;
+	info->geometry.max_height = (odin::SCREEN_HEIGHT * (machines > 2 ? 2 : 1) + (machines > 2 ? LINKED_GAP : 0)) * Look::MOST;
 	info->geometry.aspect_ratio = board ? static_cast<float>(board->aspect) : 4.0f / 3.0f;
 	info->timing.fps = board ? board->fps : 60.0;
 	info->timing.sample_rate = board ? board->sample_rate : Gaelco3d::SOUND_RATE;
@@ -2771,7 +3060,24 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 				control.pad = { "lefttrigger" };
 		}
 	buttons_load(r->game, saves);
-	if (r->game.machine == "hikaru") {
+	if (const unsigned players = linked_players(r->game); players > 1) {
+		const Game &linked = r->game;
+		auto board = std::make_unique<LinkedBoard>(
+		    linked, linked.machine == "hikaru" ? std::string{} : kept_path(linked, saves), players,
+		    [&](unsigned number, odin::LinkStep &step) -> std::unique_ptr<Cabinet> {
+			    if (powervr)
+				    return std::make_unique<PmxBoard>(linked, "");
+			    if (linked.machine != "hikaru")
+				    return std::make_unique<Gaelco3dBoard>(linked, ""); /* (keeps nothing itself) */
+			    std::unique_ptr<Hikaru> hikaru = Hikaru::make(linked, false);
+			    return hikaru ? std::make_unique<HikaruBoard>(std::move(hikaru), linked, saves, number, &step) : nullptr;
+		    });
+		if (!board->made()) {
+			say(RETRO_LOG_ERROR, "%s: the linked boards couldn't be built from its files", name.c_str());
+			return false;
+		}
+		r->board = std::move(board);
+	} else if (r->game.machine == "hikaru") {
 		/* ODIN_STATS=1 in odin-env.txt: the host time of each part of the board in the log's frame lines
 		 * (HikaruBoard::tell_times). Off by default: it reads the clock several times a slice, ~3 ms a frame. */
 		std::unique_ptr<Hikaru> hikaru = Hikaru::make(r->game, false);
@@ -2784,8 +3090,6 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		r->board = std::make_unique<PmxBoard>(r->game, saves);
 	else if (odin::rollext_machine(r->game.machine))
 		r->board = std::make_unique<RollextBoard>(r->game, saves);
-	else if (const unsigned players = linked_players(r->game); players > 1)
-		r->board = std::make_unique<LinkedBoard>(r->game, saves, players);
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game, saves);
 	for (const GameControl &control : r->game.controls)
