@@ -47,8 +47,8 @@
  		m_core.run_dac(60 * SLICES);
  		play_dac(SLICES);
  		slice++;
-+		/* OdinStation: every 0.17 ms */
-+		if (m_step && slice % 20 == 0)
++		/* OdinStation: every 0.42 ms */
++		if (m_step && slice % 50 == 0)
 +			m_step->meet();
  	} while (shown ? m_core.dac_frames() == shown && slice < SLICES * 5 / 4 : slice < SLICES);
  	m_frame_slices = slice;

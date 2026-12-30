@@ -2320,6 +2320,7 @@ struct LinkedBoard final : Board {
 	Board &machine(unsigned n) override { return *cabinets[n]; }
 
 private:
+	bool build();
 	bool take_places();
 	unsigned columns() const { return 2; }
 	unsigned rows() const { return machines() > 2 ? 2 : 1; }
@@ -2338,6 +2339,11 @@ private:
 
 	Game::Link link;
 	std::string kept;
+	Make make;
+	unsigned players;
+	odin::HostGraphics *card = nullptr;
+	/* The Hikaru started again in place, once its game has run, stays black: it is built again, as Odin does */
+	bool build_again = false, has_run = false;
 	odin::LinkStep step;
 	std::vector<std::unique_ptr<Cabinet>> cabinets;
 	std::vector<std::unique_ptr<odin::Worker>> threads; /* of the second machine on: the first runs on the caller's */
@@ -2355,8 +2361,8 @@ private:
 	uint64_t total_us = 0, worst_us = 0, frames = 0, all_us = 0, draw_us = 0;
 };
 
-LinkedBoard::LinkedBoard(const Game &game, const std::string &file, unsigned players, const Make &make)
-	: link(game.link), step([this] { pass_on(); })
+LinkedBoard::LinkedBoard(const Game &game, const std::string &file, unsigned asked, const Make &maker)
+	: link(game.link), make(maker), players(asked), step([this] { pass_on(); })
 {
 	std::error_code error;
 	if (!file.empty()) {
@@ -2364,21 +2370,10 @@ LinkedBoard::LinkedBoard(const Game &game, const std::string &file, unsigned pla
 		if (!std::filesystem::exists(kept, error))
 			std::filesystem::copy_file(file, kept, error);
 	}
-	for (unsigned i = 0; i < players; i++) {
-		std::unique_ptr<Cabinet> cabinet = make(i + 1, step);
-		if (!cabinet) {
-			cabinets.clear();
-			return;
-		}
-		if (!kept.empty())
-			cabinet->load_kept(kept);
-		cabinet->link_in_memory(i + 1, step);
-		cabinets.push_back(std::move(cabinet));
-		if (i)
-			threads.push_back(std::make_unique<odin::Worker>());
-	}
-	for (unsigned i = 0; i < players; i++)
-		cabinets[i]->join(*cabinets[(i + 1) % players]);
+	if (!build())
+		return;
+	for (unsigned i = 1; i < players; i++)
+		threads.push_back(std::make_unique<odin::Worker>());
 	if (cabinets[0]->draws_behind())
 		drawing = std::make_unique<odin::Worker>();
 	waiting.resize(players);
@@ -2394,6 +2389,25 @@ LinkedBoard::LinkedBoard(const Game &game, const std::string &file, unsigned pla
 	reset();
 	say(RETRO_LOG_INFO, "linked cabinets: %u machines on a split screen, %s", players,
 	    placed ? "each with its place in the link" : "their places set once the game has kept its settings");
+}
+
+/* The machines, linked in a ring; none when they can't be built */
+bool LinkedBoard::build()
+{
+	for (unsigned i = 0; i < players; i++) {
+		std::unique_ptr<Cabinet> cabinet = make(i + 1, step);
+		if (!cabinet) {
+			cabinets.clear();
+			return false;
+		}
+		if (!kept.empty())
+			cabinet->load_kept(kept);
+		cabinet->link_in_memory(i + 1, step);
+		cabinets.push_back(std::move(cabinet));
+	}
+	for (unsigned i = 0; i < players; i++)
+		cabinets[i]->join(*cabinets[(i + 1) % players]);
+	return true;
 }
 
 LinkedBoard::~LinkedBoard()
@@ -2422,6 +2436,10 @@ bool LinkedBoard::take_places()
 
 void LinkedBoard::reset()
 {
+	if (has_run && cabinets[0]->draws_behind()) {
+		build_again = true;
+		return;
+	}
 	placed = take_places();
 	settled = 0;
 	for (auto &cabinet : cabinets)
@@ -2459,6 +2477,29 @@ void LinkedBoard::run_frame()
 			reset();
 		}
 	}
+
+	if (build_again) {
+		build_again = has_run = false;
+		taken_scale = 0;
+		std::vector<std::unique_ptr<Cabinet>> old;
+		old.swap(cabinets);
+		for (const auto &cabinet : old) {
+			cabinet->save_kept("");
+			cabinet->attach_renderer(nullptr);
+		}
+		if (!build()) { /* (it was built from the same files before) */
+			say(RETRO_LOG_ERROR, "linked cabinets: the machines couldn't be built again");
+			cabinets.swap(old);
+		}
+		old.clear();
+		for (const auto &cabinet : cabinets)
+			cabinet->attach_renderer(card);
+		for (auto &sound : waiting)
+			sound.clear();
+		placed = take_places();
+		settled = 0;
+	}
+	has_run = true;
 
 	const auto began = clock::now();
 	bool fine = true;
@@ -2544,6 +2585,7 @@ void LinkedBoard::draw_behind()
 
 void LinkedBoard::attach_renderer(odin::HostGraphics *graphics)
 {
+	card = graphics;
 	on_card = handed = false;
 	taken_scale = 0;
 	for (auto &cabinet : cabinets)
@@ -3064,7 +3106,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		const Game &linked = r->game;
 		auto board = std::make_unique<LinkedBoard>(
 		    linked, linked.machine == "hikaru" ? std::string{} : kept_path(linked, saves), players,
-		    [&](unsigned number, odin::LinkStep &step) -> std::unique_ptr<Cabinet> {
+		    [&linked, saves, powervr](unsigned number, odin::LinkStep &step) -> std::unique_ptr<Cabinet> {
 			    if (powervr)
 				    return std::make_unique<PmxBoard>(linked, "");
 			    if (linked.machine != "hikaru")
