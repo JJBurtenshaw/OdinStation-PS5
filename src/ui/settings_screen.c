@@ -292,7 +292,7 @@ static const Row CONTROLS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(negcon), OFF_ON, 2, 0},
     {NULL, "Touchpad as a mouse", "Games that support the PlayStation Mouse (Discworld, Lemmings...): slide a finger on the {Touchpad} to move the pointer; {R2} or {Cross} clicks, {L2} or {Circle} right-clicks.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(touch_mouse), OFF_ON, 2, 0},
-    {NULL, "Light gun", "GunCon and Justifier games: point the controller at the screen to aim (motion sensor), {R2} fires, {L2} reloads, {R3} re-centres. Automatic turns it on in every game that supports a light gun.",
+    {NULL, "Light gun", "GunCon and Justifier games: point the controller at the screen to aim (motion sensor), {R2} fires, {L2} reloads, {L3} re-centres. Automatic turns it on in every game that supports a light gun.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightgun), LIGHTGUNS, 3, 0},
     {"Buttons", "Touchpad shortcuts", "Hold the {Touchpad} and press: {R2} fast forward, {L2} rewind (turn Rewind on in System), {Square} screenshot, {Triangle} start/pause the timer, {Circle} reset it.",
      K_INFO, APPLY_NOW, SP_HOTKEYS, true, NO_FIELD, NULL, 0, 0},
@@ -389,7 +389,15 @@ static const Row LIBRARY[] = {
      APPLY_NOW, SP_STATS, true, NO_FIELD, NULL, 0, 0},
     {NULL, "Memory cards", "Every game's memory card: see the saves, export a card, import one.", K_ACTION,
      APPLY_NOW, SP_MEMCARDS, true, NO_FIELD, NULL, 0, 0},
-#if !defined(STATION_EMBEDDED) /* inside Supermodel: arcade games, none tagged (Unl) */
+#if defined(STATION_NON_GAMES) && defined(STATION_NAOMI)
+    {NULL, "Hide non-working games and non-games",
+     "Games that can't be played on one cabinet here (they need linked cabinets or satellite seats, an online network, a card reader or a keyboard), and sets that aren't games: test boards and the satellite units of linked cabinets. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
+#elif defined(STATION_NON_GAMES)
+    {NULL, "Hide non-games",
+     "Sets that aren't games to play: firmware and update discs, setup and test utilities, the satellite units of linked cabinets. On hides them (from every category and from search). Nothing is deleted.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
+#elif !defined(STATION_EMBEDDED) /* inside Supermodel: arcade games, none tagged (Unl) */
     {NULL, "Hide unlicensed games",
 #if defined(STATION_PCE) /* TurboStation: a name without a region is a homebrew or unlicensed release too (coverflow.c) */
      "Games released without the console maker's licence, tagged (Unl) in their file names, or from an unlicensed publisher named there ((Aetherbyte), (Games Express), (cabbage)), or with no region in their file names (no (USA), (Japan)...): On hides them all (from every category and from search). Nothing is deleted.",
@@ -918,6 +926,23 @@ static const char *const __attribute__((unused)) CROSSHAIR_SIZES[] = {"Small", "
     {NULL, "Crosshair size", "How big the crosshair is on the screen.",                                             \
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(crosshair_size), CROSSHAIR_SIZES, 3, 0, NULL}
 
+#if defined(STATION_SPLIT_SCREEN)
+/* Settings > Controls > Split screen, at the end of the tab in every app whose profile has STATION_SPLIT_SCREEN (the
+ * most players it can link, 2 to 4): station_rows puts it in. One setting for the whole app. */
+#if !defined(STATION_SPLIT_GROUP)
+#define STATION_SPLIT_GROUP "Linked cabinets"
+#endif
+#if !defined(STATION_SPLIT_HELP)
+#define STATION_SPLIT_HELP "Each player on their own part of the screen, with their own controller: 2 side by side, 3 or 4 in the corners. Auto: as many players as controllers connected when the game starts. Games that can't link start as usual."
+#endif
+static const char *const STATION_SPLITS[] = {"Off", "Auto", "2 players", "3 players", "4 players"};
+static const unsigned char STATION_SPLIT_ORDER[] = {SPLIT_OFF, SPLIT_AUTO, 2, 3, 4};
+static const Row STATION_SPLIT[] = {
+    {STATION_SPLIT_GROUP, "Split screen", STATION_SPLIT_HELP,
+     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, true, INT_FIELD(split_screen), STATION_SPLITS, STATION_SPLIT_SCREEN + 1, 0, STATION_SPLIT_ORDER},
+};
+#endif
+
 /* About's first row in every Station app: the credits and licences (STATION_ADDS: ADD(ABOUT, true, ...)) */
 static const Row __attribute__((unused)) STATION_CREDITS_FIRST[] = {
     {SwanStationPS5_TITLE, "Credits and licences", "Everyone whose work " SwanStationPS5_TITLE " is built from, and the licence each is under. {Cross}: the full list.",
@@ -1064,6 +1089,10 @@ static void station_rows(Tab *tab)
     for (size_t a = 0; a < sizeof(STATION_ADDS) / sizeof(STATION_ADDS[0]); ++a)
         for (int k = 0; STATION_ADDS[a].tab == base && !STATION_ADDS[a].first && k < STATION_ADDS[a].count && n < MAX_ROWS; ++k)
             rows[n++] = STATION_ADDS[a].rows[k];
+#if defined(STATION_SPLIT_SCREEN)
+    if (base == CONTROLS && n < MAX_ROWS)
+        rows[n++] = STATION_SPLIT[0];
+#endif
     /* a group heading the same as the one before it (Nostalgia mode's "Picture" over the tab's own) shows once */
     const char *last = NULL;
     for (int i = 0; i < n; ++i)
@@ -1080,7 +1109,7 @@ static void station_rows(Tab *tab)
 
 #if defined(STATION_EMBEDDED)
 /* The host's settings (embed_setting) whose tab is this one's, after its own rows: each a choice the host reads and
- * writes itself (SP_HOST), the same for every game */
+ * writes itself (SP_HOST), the same for every game unless the host keeps it per game (embed_setting_per_game) */
 static void host_rows(Tab *tab)
 {
     const int total = embed_setting_count();
@@ -1106,8 +1135,9 @@ static void host_rows(Tab *tab)
         /* an Off/On choice is a toggle, as the shelf's own (any other on/off pair is drawn as one: row_is_switch) */
         const bool toggle = e.count == 2 && e.labels && !strcmp(e.labels[0], "Off") && !strcmp(e.labels[1], "On");
         const bool action = e.count == 1;
+        const bool per_game = !action && embed_setting_per_game && embed_setting_per_game(i);
         const Row r = {e.group, e.name, e.help, action ? K_ACTION : toggle ? K_TOGGLE : K_CHOICE, APPLY_NOW,
-                       action ? SP_HOST_ACTION : SP_HOST, true, NO_FIELD, e.labels, e.count, i};
+                       action ? SP_HOST_ACTION : SP_HOST, !per_game, NO_FIELD, e.labels, e.count, i};
         rows[n++] = r;
     }
     tab->rows = rows;
@@ -1116,8 +1146,8 @@ static void host_rows(Tab *tab)
 #endif
 
 #if defined(SwanStationPS5_STATION) && !defined(STATION_EMBEDDED)
-/* Every Station app: what is left of Graphics (Upscale, YmirStation's video rows) goes at the end of Display, and the
- * Graphics tab is taken out */
+/* Every Station app: what is left of Graphics (Upscale, YmirStation's video rows) goes into Display right after its
+ * Picture group, and the Graphics tab is taken out */
 static void station_graphics_into_display(void)
 {
     int display = -1, graphics = -1;
@@ -1136,8 +1166,20 @@ static void station_graphics_into_display(void)
         return;
     if (rows)
     {
-        int n = 0;
+        /* where the Picture group ends (the last one so named: the app's own rows come first under it too): the next
+         * row that starts a group, else the end */
+        int at = TABS[display].count, picture = -1;
         for (int i = 0; i < TABS[display].count; ++i)
+            if (TABS[display].rows[i].group && strcmp(TABS[display].rows[i].group, "Picture") == 0)
+                picture = i;
+        for (int i = picture + 1; picture >= 0 && i < TABS[display].count; ++i)
+            if (TABS[display].rows[i].group)
+            {
+                at = i;
+                break;
+            }
+        int n = 0;
+        for (int i = 0; i < at; ++i)
             rows[n++] = TABS[display].rows[i];
         for (int i = 0; i < extra; ++i)
         {
@@ -1146,6 +1188,8 @@ static void station_graphics_into_display(void)
                 rows[n].group = "Graphics";
             ++n;
         }
+        for (int i = at; i < TABS[display].count; ++i)
+            rows[n++] = TABS[display].rows[i];
         TABS[display].rows = rows;
         TABS[display].count = n;
     }
@@ -1514,7 +1558,9 @@ static int read_value(const Row *r)
 #if defined(STATION_EMBEDDED)
     case SP_HOST:
     {
-        const int v = embed_setting_get(r->base);
+        /* this game's own (or the one for all games while it has none), on the "This game" side */
+        const bool own = !r->global_only && S.game_scope && scope_game() && embed_setting_get_game;
+        const int v = own ? embed_setting_get_game(r->base, scope_game()->path) : embed_setting_get(r->base);
         return v < 0 ? 0 : v >= r->count ? r->count - 1 : v;
     }
 #endif
@@ -1631,7 +1677,8 @@ static void write_value(const Row *r, int v)
 #if defined(STATION_EMBEDDED)
     case SP_HOST:
     {
-        const char *note = embed_setting_set(r->base, v);
+        const bool own = !r->global_only && S.game_scope && scope_game() && embed_setting_set_game;
+        const char *note = own ? embed_setting_set_game(r->base, scope_game()->path, v) : embed_setting_set(r->base, v);
         if (note && note[0])
             app_toast(note);
         if (embed_games_changed())
@@ -2039,6 +2086,18 @@ static void draw_controller(float cx, float cy, int highlight)
     }
 }
 
+/* The button-mapping page opened alone, from the game menu (settings_open_remap): Circle goes back there */
+static bool remap_alone;
+
+void settings_open_remap(void)
+{
+    settings_opened();
+    S.remap = true;
+    S.remap_cursor = 0;
+    S.remap_y = 0;
+    remap_alone = true;
+}
+
 static void remap_page(uint32_t pressed)
 {
     int before = S.remap_cursor;
@@ -2074,6 +2133,11 @@ static void remap_page(uint32_t pressed)
         S.remap = false;
         app_save_settings();
         sfx_play(SFX_BACK);
+        if (remap_alone)
+        {
+            remap_alone = false;
+            app.screen = app.settings_return;
+        }
         return;
     }
 
@@ -2384,7 +2448,7 @@ static void folder_new_start(char *out, size_t size)
 }
 
 /* What a new share starts as, typed or on the phone page (remote.html): the last share's address up to its last folder
- * (nfs://server/path/), or with none the Synology NAS's first volume */
+ * (nfs://server/path/), or with none the example address the help shows */
 static void nfs_new_start(char *out, size_t size)
 {
     static char shares[LIST_MAX][NFS_PATH_MAX];
@@ -2400,7 +2464,7 @@ static void nfs_new_start(char *out, size_t size)
     if (slash && slash - out > 6) /* past nfs:// */
         slash[1] = '\0';
     else
-        str_copy(out, size, "nfs://192.168.1.171/volume1/STORAGE/"); /* a Synology NAS's first volume */
+        str_copy(out, size, "nfs://192.168.1.85/"); /* the example address the help shows */
 }
 
 static void nfs_edited(const char *text)
@@ -3609,6 +3673,10 @@ void settings_screen(uint32_t pressed)
         char path[SwanStationPS5_PATH_MAX];
         app_game_config_path(path, sizeof(path), scope_game());
         remove(path);
+#if defined(STATION_EMBEDDED)
+        if (embed_settings_clear_game)
+            embed_settings_clear_game(scope_game()->path); /* the host's own settings for it too */
+#endif
         app.game_has_own = false;
         app.settings = app.global;
         if (app.game)

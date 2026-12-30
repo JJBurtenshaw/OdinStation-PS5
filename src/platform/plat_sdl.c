@@ -549,11 +549,11 @@ bool plat_prepare_storage(char *error, size_t size)
     if (plat_unlock_disabled())
     {
         snprintf(error, size, "unlock turned off in Settings");
-        return ps5_data_listable();
+        return ps5_unlock_done();
     }
     /* The way that worked at the last start goes first, so a console that always answers the same way does not wait
      * for the others to stay silent (each takes a second or more). If it fails, the usual order runs. */
-    const bool lapy_first = !ps5_data_listable() && unlock_route_remembered() == UNLOCK_ROUTE_LAPY;
+    const bool lapy_first = !ps5_unlock_done() && unlock_route_remembered() == UNLOCK_ROUTE_LAPY;
     const char *route = "none";
     int status = -1;
     bool lapy_tried = false;
@@ -567,7 +567,7 @@ bool plat_prepare_storage(char *error, size_t size)
         }
         status = SwanStationPS5_elevate(&route);
         lapy_tried = true;
-        if (status == 0 && ps5_data_listable())
+        if (status == 0 && ps5_unlock_done())
             return true;
     }
     /* 1. etaHEN's jailbreak-on-demand (answered on 13.60). */
@@ -584,7 +584,7 @@ bool plat_prepare_storage(char *error, size_t size)
     if (!lapy_tried)
     {
         status = SwanStationPS5_elevate(&route);
-        if (status == 0 && ps5_data_listable())
+        if (status == 0 && ps5_unlock_done())
         {
             unlock_route_remember(UNLOCK_ROUTE_LAPY);
             return true;
@@ -606,9 +606,13 @@ bool plat_prepare_storage(char *error, size_t size)
 
 /* order[player] = the controller (Controls > Players order) */
 static int player_order[SwanStationPS5_MAX_PADS] = {0, 1, 2, 3};
+/* the order before Split screen's Auto put the controllers that are on first (plat_split_pads) */
+static int order_before[SwanStationPS5_MAX_PADS];
+static bool order_split;
 
 void plat_set_player_order(const int order[SwanStationPS5_MAX_PADS])
 {
+    order_split = false; /* (chosen during the game: kept after it) */
     memcpy(player_order, order, sizeof(player_order));
 }
 
@@ -628,6 +632,36 @@ static void order_pads(PadState pads[SwanStationPS5_MAX_PADS])
     memcpy(raw, pads, sizeof(raw));
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
         pads[i] = raw[player_order[i]];
+}
+
+static bool pad_on(int device);
+
+int plat_split_pads(void)
+{
+    plat_split_pads_end();
+    int order[SwanStationPS5_MAX_PADS], count = 0, n;
+    bool on[SwanStationPS5_MAX_PADS];
+    for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
+    {
+        on[i] = pad_on(player_order[i]);
+        if (on[i])
+            order[count++] = player_order[i];
+    }
+    n = count;
+    for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
+        if (!on[i])
+            order[n++] = player_order[i];
+    memcpy(order_before, player_order, sizeof(order_before));
+    memcpy(player_order, order, sizeof(player_order));
+    order_split = true;
+    return count;
+}
+
+void plat_split_pads_end(void)
+{
+    if (order_split)
+        memcpy(player_order, order_before, sizeof(player_order));
+    order_split = false;
 }
 
 #if defined(__PROSPERO__)
@@ -692,6 +726,19 @@ static int pad_handle(int i)
     if (pad_h[i] < 0)
         pad_h[i] = scePadGetHandle(pad_uid[i], 0, 0);
     return pad_h[i];
+}
+
+/* The driver lists a controller for every signed-in user, switched on or not: whether it is on is in its state */
+static bool pad_on(int device)
+{
+    const int h = pad_handle(device);
+    if (h < 0)
+        return false;
+    Ps5PadBuffer b;
+    memset(&b, 0, sizeof(b));
+    const int err = scePadReadState(h, &b);
+    SwanStationPS5_log("pad device %d: %s (0x%08x)", device + 1, err == 0 && b.d.connected ? "on" : "off", (unsigned)err);
+    return err == 0 && b.d.connected;
 }
 
 static const int ps5_buttons[] = {
@@ -795,6 +842,7 @@ void plat_poll(PadState pads[SwanStationPS5_MAX_PADS], bool *quit)
             if (scePadReadState(h, &b) == 0)
             {
                 memcpy(p->quat, b.d.quat, sizeof(p->quat));
+                memcpy(p->gyro, b.d.vel, sizeof(p->gyro));
                 p->motion = motion_on && (b.d.quat[0] || b.d.quat[1] || b.d.quat[2] || b.d.quat[3]);
                 /* touch: a finger count, then points of x, y (16 bits each), finger id */
                 p->touching = touch_on && b.d.touch[0] > 0;
@@ -817,12 +865,35 @@ void plat_poll(PadState pads[SwanStationPS5_MAX_PADS], bool *quit)
         }
     }
     order_pads(pads);
+#if defined(STATION_WHEEL)
+    /* the wheel's buttons are player 1's too, whoever holds the controller; its steering and pedals go to the game by
+     * themselves (plat_wheel_read), so a turned wheel doesn't move through the menus */
+    const uint32_t wheel = plat_wheel_buttons();
+    if (wheel)
+    {
+        pads[0].connected = true;
+#if defined(STATION_NAOMI)
+        pads[0].wheel_paddles = wheel & (BIT(BTN_L1) | BIT(BTN_R1)); /* the game's gears (src/main.c) */
+#endif
+        pads[0].buttons |= wheel & ~pads[0].wheel_paddles;
+        if (wheel & BIT(BTN_L2))
+            pads[0].l2 = 255;
+        if (wheel & BIT(BTN_R2))
+            pads[0].r2 = 255;
+    }
+#endif
 }
 
 const char *plat_pad_name(int port)
 {
     int i = physical(port);
     return i >= 0 && joys[i] ? SDL_JoystickName(joys[i]) : NULL;
+}
+
+int plat_pad_user(int port)
+{
+    const int i = physical(port);
+    return i >= 0 && joys[i] ? pad_uid[i] : -1;
 }
 
 void plat_pad_motion(bool on)
@@ -930,6 +1001,11 @@ void plat_rumble(int port, uint16_t strong, uint16_t weak)
     sent_at[port] = now;
 }
 #else
+
+static bool pad_on(int device)
+{
+    return device >= 0 && device < SwanStationPS5_MAX_PADS && controllers[device];
+}
 
 static void refresh_controllers(void)
 {
@@ -1082,6 +1158,11 @@ void plat_poll(PadState pads[SwanStationPS5_MAX_PADS], bool *quit)
     for (size_t k = 0; k < sizeof(key_map) / sizeof(key_map[0]); ++k)
         if (keys[key_map[k].key])
         {
+#if defined(STATION_KEYBOARD)
+            /* (a typing game has the keyboard: only Escape stays, for the menu) */
+            if (plat_keyboard_wanted() && key_map[k].key != SDL_SCANCODE_ESCAPE)
+                continue;
+#endif
             pads[0].buttons |= BIT(key_map[k].bit);
             pads[0].connected = true;
         }
@@ -1094,6 +1175,12 @@ const char *plat_pad_name(int port)
 {
     int i = physical(port);
     return i >= 0 && controllers[i] ? SDL_GameControllerName(controllers[i]) : NULL;
+}
+
+int plat_pad_user(int port)
+{
+    (void)port;
+    return -1;
 }
 
 void plat_pad_motion(bool on)

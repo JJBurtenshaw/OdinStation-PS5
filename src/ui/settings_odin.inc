@@ -26,14 +26,6 @@ static const Row ODIN_AIM[] = {
     STATION_CROSSHAIR_ROWS,
 };
 
-/* Linked cabinets (the core's LinkedBoard, odin_linked_players) */
-static const char *const ODIN_LINKED[] = {"Off", "2 players", "3 players", "4 players"};
-
-static const Row ODIN_PLAYERS[] = {
-    {NULL, "Split screen", "Speed Up (version 2.20) on linked cabinets: 2 to 4 players race each other, each with a controller and a part of the screen. Everyone puts in a coin with their own {Touchpad} and presses {Options}. Save states are off while it is on.",
-     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(odin_linked), ODIN_LINKED, 4, 0, NULL},
-};
-
 /* the launch: a disc's (SwanStationPS5's rows) and a cartridge's (the snap case and box tests), each on its own */
 static const Row ODIN_LAUNCH[] = {
     {NULL, "Disc animation", "When a game starts, its disc slides out of the case and spins.",
@@ -73,7 +65,7 @@ static const Row ODIN_WHEEL[] = {
     {NULL, "Wheel rotation", "How far the wheel turns from full left to full right. Less makes the steering quicker; more makes it finer.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_turn), ODIN_WHEEL_TURNS, 5, 0, NULL},
     {NULL, "Wheel force", "Force feedback: how hard the game's own motor turns the wheel (NASCAR Arcade, Speed Up, ATV Track, Smashing Drive and Rolling Extreme). Off leaves a light spring. While you play, the wheel's red dial changes it, 5% a click.",
-     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_force), ODIN_WHEEL_FORCES, 21, 0, NULL},
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_strength), ODIN_WHEEL_FORCES, 21, 0, NULL},
     {NULL, "Reverse wheel force", "Turn it on if the wheel pulls away from the road instead of back to the middle.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel_flip), OFF_ON, 2, 0, NULL},
 };
@@ -136,7 +128,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Left stick as D-pad", ODIN_PADS),
     SWAP(CONTROLS, "Vibration", ODIN_VIBRATION),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
-    SWAP(CONTROLS, "Players", ODIN_PLAYERS),
+    DROP(CONTROLS, "Players"), /* no multitap: linked cabinets have a controller each (STATION_SPLIT_SCREEN) */
     SWAP(CONTROLS, "Trigger effects", ODIN_TRIGGERS),
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),

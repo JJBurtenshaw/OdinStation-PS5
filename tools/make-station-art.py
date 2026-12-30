@@ -9,11 +9,15 @@ own comes (TurboStation's own: tools/make-turbostation-art.py):
   systems/<system>/assets/nocover.png     the picture of a game whose cover hasn't come (500x500)
 
   python3 tools/make-station-art.py <system>        (e.g. stub)
+  python3 tools/make-station-art.py <system> --splash
+                                          only what comes from the app's wide logo (art/<name>-wordmark-source.png):
+                                          assets/logo.png, assets/splash_bg.jpg and sce_sys/pic1.dds; for an app whose
+                                          icon and no-cover picture are made elsewhere (NaomiStation)
 
 An app's own logo: put it in systems/<system>/art/<name>-logo-source.png (lower case, e.g. cyclestation-logo-source.png;
 a square picture, transparent around the logo) and run again: it is used for the logo, the icon (the logo alone, large)
 and the no-cover picture in place of the drawn one; and its own background in <name>-background-source.png (16:9),
-for the home and launch screens and behind the no-cover picture. The case art takes the logo from art/<logo in station.txt>.
+for the home and launch screens and behind the no-cover picture (or <name>-nocover-source.png, 16:9, behind that alone). The case art takes the logo from art/<logo in station.txt>.
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
@@ -24,13 +28,17 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from station_icon import make_icon  # noqa: E402
+from station_splash import make_splash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = ROOT / "assets" / "fonts" / "Montserrat-700.ttf"
+BODY_FONT = ROOT / "assets" / "fonts" / "Montserrat-500.ttf"
+if not BODY_FONT.exists():
+    BODY_FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 if not FONT.exists():
     FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 
@@ -103,10 +111,24 @@ def background(accent, name):
     return img.resize((3840, 2160), Image.LANCZOS)
 
 
+def app_splash(word_source, back, assets, meta):
+    """make_splash with the app's own settings from station.txt; the load picture (3840x2160)"""
+    # splash_font: the app's default theme's own font (its assets/fonts, else the shared one)
+    font = None
+    if meta.get("splash_font"):
+        font = assets / "fonts" / meta["splash_font"].strip()
+        if not font.exists():
+            font = ROOT / "assets" / "fonts" / meta["splash_font"].strip()
+    return make_splash(word_source, back, assets, meta.get("systems", ""), font,
+                       hex_rgb(meta.get("splash_colour", "#a8b0be")), BODY_FONT,
+                       centred=meta.get("splash_centred", "").strip() == "1")
+
+
 def main():
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--splash"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    system = sys.argv[1]
+    system, splash_only = args[0], "--splash" in sys.argv
     meta = read_meta(system)
     accent = hex_rgb(meta.get("accent", "#4fa3ff"))
     name = meta["name"]
@@ -117,6 +139,21 @@ def main():
     assets = ROOT / "assets" if system == "stub" else base / "assets"
     for d in (base / "art", sce, assets):
         d.mkdir(parents=True, exist_ok=True)
+
+    if splash_only:
+        back_source = base / "art" / (name.lower() + "-background-source.png")
+        word_source = base / "art" / (name.lower() + "-wordmark-source.png")
+        for f in (back_source, word_source):
+            if not f.exists():
+                sys.exit(f"--splash: no {f}")
+        back = Image.open(back_source).convert("RGB").resize((3840, 2160), Image.LANCZOS)
+        with tempfile.TemporaryDirectory() as tmp:
+            load = Path(tmp) / "load.png"
+            app_splash(word_source, back, assets, meta).save(load)
+            subprocess.run([sys.executable, str(ROOT / "tools" / "make_dds.py"), str(load), str(sce / "pic1.dds")],
+                           check=True)
+        print("wrote", assets / "logo.png", assets / "splash_bg.jpg", sce / "pic1.dds")
+        return
 
     source = base / "art" / (name.lower() + "-logo-source.png")
     own = source.exists()
@@ -129,8 +166,11 @@ def main():
     back_source = base / "art" / (name.lower() + "-background-source.png")
     back = (Image.open(back_source).convert("RGB").resize((3840, 2160), Image.LANCZOS) if back_source.exists()
             else background(accent, name))
-    no = back.resize((889, 500), Image.LANCZOS).crop((194, 0, 694, 500))
-    if back_source.exists():  # the app's own background is busy: darkened, so the logo and the words stand out
+    # behind the no-cover picture: art/<name>-nocover-source.png (16:9) when the app has one, else the background
+    no_source = base / "art" / (name.lower() + "-nocover-source.png")
+    no_back = Image.open(no_source).convert("RGB") if no_source.exists() else back
+    no = no_back.resize((889, 500), Image.LANCZOS).crop((194, 0, 694, 500))
+    if back_source.exists() or no_source.exists():  # the app's own background is busy: darkened, so the logo and the words stand out
         no = Image.blend(no, Image.new("RGB", no.size, (8, 9, 14)), 0.55)
     no = no.convert("RGBA")
     mw = 280 if own else 300
@@ -146,16 +186,22 @@ def main():
 
     big = Path(tempfile.mkdtemp()) / "background.png"
     back.save(big)
-    # an app with its own wide logo (assets/logo.png, drawn on the splash as it opens): the launch screen shows it,
-    # with the splash line (splash_line in station.txt) under it, over the background softened and darkened, as
-    # Supermodel's; and the same backdrop, without the logo, is the in-app splash's (assets/splash_bg.jpg)
-    wordmark = assets / "logo.png"
-    launch = big
-    if wordmark.exists() and back_source.exists():
+    load = big
+    # the app's wide logo (art/<name>-wordmark-source.png), as Supermodel's: assets/logo.png for the opening splash
+    # (src/ui/coverflow.c), over assets/splash_bg.jpg (the background, blurred and darkened); and the PS5's load picture
+    # (pic1.dds) the same (tools/station_splash.py)
+    word_source = base / "art" / (name.lower() + "-wordmark-source.png")
+    if word_source.exists():
+        load = big.with_name("load.png")
+        app_splash(word_source, back, assets, meta).save(load)
+    elif (assets / "logo.png").exists() and back_source.exists():
+        # OdinStation: its wide logo is made already (assets/logo.png): the load picture shows it, with the splash line
+        # (splash_line in station.txt) under it, over the background softened and darkened; the same backdrop without
+        # the logo is the in-app splash's (assets/splash_bg.jpg)
         soft = Image.blend(back.filter(ImageFilter.GaussianBlur(10)), Image.new("RGB", back.size, (6, 7, 12)), 0.5)
         soft.resize((1920, 1080), Image.LANCZOS).save(assets / "splash_bg.jpg", quality=90)
         card = soft.convert("RGBA")
-        wm = Image.open(wordmark).convert("RGBA")
+        wm = Image.open(assets / "logo.png").convert("RGBA")
         ww = 2000
         wm = wm.resize((ww, round(wm.height * ww / wm.width)), Image.LANCZOS)
         top = 1080 - wm.height // 2 - 120
@@ -166,13 +212,13 @@ def main():
             l, t, r, b = f.getbbox(line)
             ImageDraw.Draw(card).text(((3840 - (r - l)) / 2 - l, top + wm.height + 70 - t), line, font=f,
                                       fill=(214, 218, 228))
-        launch = big.with_name("launch.png")
-        card.convert("RGB").save(launch)
+        load = big.with_name("load.png")
+        card.convert("RGB").save(load)
     subprocess.run([sys.executable, str(ROOT / "tools" / "make_dds.py"), str(big), str(sce / "pic0.dds"),
-                    str(launch), str(sce / "pic1.dds")], check=True)
+                    str(load), str(sce / "pic1.dds")], check=True)
     big.unlink()
-    if launch != big:
-        launch.unlink()
+    if load != big:
+        load.unlink()
     if system == "stub":
         for f in ("icon0.png", "pic0.dds", "pic1.dds"):
             shutil.copyfile(sce / f, ROOT / "sce_sys" / f)

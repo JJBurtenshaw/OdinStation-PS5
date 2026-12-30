@@ -1,4 +1,6 @@
-<p align="center"><img src="../art/stereostation-logo.png" width="240" alt="Logo do StereoStation"></p>
+<p align="center">
+  <img src="../assets/logo.png" width="60%" alt="StereoStation para PlayStation 5" />
+</p>
 
 # StereoStation-PS5
 

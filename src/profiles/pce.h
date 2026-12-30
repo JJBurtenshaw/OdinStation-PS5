@@ -12,7 +12,7 @@
 #define SwanStationPS5_TITLE "TurboStation"
 #define SwanStationPS5_TITLE_ID "PPSA98643"
 #define SwanStationPS5_DATA_ROOT "/data/TurboStation"
-#define SwanStationPS5_VERSION "1.1.1" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "1.2.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "PC Engine"
 #define STATION_CORE_NAME "Geargrafx"
@@ -26,5 +26,7 @@
 #define STATION_NAME_REGIONS 1
 #define STATION_SAV_SAVES 1
 #define STATION_JEWEL_ONLY 1
+#define STATION_SPLASH 1 /* its wordmark as the app opens, as the arcade apps' (src/ui/coverflow.c) */
+#define STATION_SPLASH_LINE "PC Engine / TurboGrafx-16, CD-ROM² and SuperGrafx" /* under it (SPLASH_LINE in tools/make-turbostation-art.py: the launch screen's) */
 
 #endif

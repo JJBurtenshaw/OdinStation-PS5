@@ -58,12 +58,6 @@ static const Row VB_VERSION[] = {
      K_INFO, APPLY_NOW, SP_VERSION, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
-static const Row VB_CREDITS[] = {
-    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
-    {NULL, "Emulator", "Beetle VB: Mednafen's Virtual Boy emulator, by Mednafen Team, as a libretro core.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"Mednafen Team"}, 1, 0, NULL},
-};
-
 static const Row VB_PEOPLE[] = {
     {"People", "Who's playing", "Profiles: each person keeps their own saves, save states, settings, play time and favourites. Games and covers are shared.",
      K_ACTION, APPLY_NOW, SP_WHO, true, NO_FIELD, NULL, 0, 0, NULL},
@@ -114,7 +108,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(SYSTEM, "Who's playing", VB_PEOPLE),
     SWAP(ABOUT, "Version", VB_VERSION),
     DROP(ABOUT, "BIOS"),
-    SWAP(ABOUT, "Created by", VB_CREDITS),
+    DROP(ABOUT, "Created by"),
     DROP(ABOUT, "Check for updates"),
     DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };

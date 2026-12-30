@@ -13,7 +13,7 @@
 #define SwanStationPS5_TITLE "StubStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98644"          /* also in sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/StubStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "1.1.1" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "1.4.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Stub"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "Stub test core"           /* the emulator */
@@ -34,6 +34,10 @@
 #define STATION_NO_BIOS 1              /* no BIOS to describe (src/main.c, app_describe_bios) */
 #define STATION_VR_UI 1                /* the PS VR2 settings (Settings > PS VR2, the first start's PS VR2 page), without
                                         * the headset code (STATION_VR: RedStation's): kept for when a system has it */
+#define STATION_SPLIT_SCREEN 4         /* Settings > Controls > Split screen: the most players it can link (2 to 4). Only for
+                                        * a system whose core code runs host_split_players() linked machines: take it
+                                        * and its heading out with STATION_TEST_CORE when the emulator can't */
+#define STATION_SPLIT_GROUP "Linked consoles" /* its heading; without it, "Linked cabinets" */
 #define STATION_TEST_CORE 1            /* the built-in test core (src/core/stub_core.c) is the emulator: remove it when
                                         * the real one is in src/core/host.c */
 

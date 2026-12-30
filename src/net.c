@@ -54,6 +54,8 @@ NetResult net_download(const char *url, const char *dest)
 #endif
     curl_easy_setopt(easy, CURLOPT_URL, url);
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    /* a compressed answer unpacked (ArcadeDB's scraper service gzips its JSON even unasked) */
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 8L);
     /* given up when it stalls, not after 25 s in all: an update's zip is 30 MB (src/update.c) */
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1024L);
@@ -122,6 +124,8 @@ int net_request(const char *url, const char *post_data, const char *content_type
     struct curl_slist *headers = NULL;
     curl_easy_setopt(easy, CURLOPT_URL, url);
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    /* a compressed answer unpacked (ArcadeDB's scraper service gzips its JSON even unasked) */
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(easy, CURLOPT_USERAGENT, user_agent ? user_agent : SwanStationPS5_NAME "/" SwanStationPS5_VERSION);

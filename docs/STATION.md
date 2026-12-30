@@ -78,6 +78,14 @@ default, reading and writing in `src/config.c` (under `#if defined(STATION_MD)`)
 `src/core/host.c` (a core option in an `apply_md_options`, like `apply_pce_options`). `settings_pce.inc` is the full
 example: emulation choices, a six-button pad, turbo buttons with a slider, a multitap.
 
+**Split screen.** For a system whose core code can run linked machines, `STATION_SPLIT_SCREEN` in the profile (the most
+players, 2 to 4) puts the shared row at the end of Settings > Controls: Off, Auto, 2 players, 3 players, 4 players. Without
+it the app has no such row. The setting is one for the whole app, saved as `split_screen` (0 Auto, 1 Off, 2 to 4 players;
+Supermodel's `LinkedPlayers` has the same values). As a game starts, the shared code counts the controllers that are switched on for
+Auto, and makes them the first players; `host_load`'s code for the core asks `host_split_players(<the most this game links>)` once and runs that many machines,
+1 being the usual single one. `STATION_SPLIT_GROUP` changes the row's heading ("Linked cabinets") and `STATION_SPLIT_HELP` its
+help, to name the games (add its translations to `src/i18n.c`). The test core shows it in StubStation.
+
 **Cases.** Pick the cases the system's games came in: CD jewel cases only (`STATION_JEWEL_ONLY`), jewel and tall cases
 (neither switch: a tall cover gets a tall case, as North American Saturn and Mega Drive games), or DVD cases
 (`STATION_DVD_ONLY`; the case is built in `src/ui/case3d.c`, its spine `case_dvd_spine.png` with the app's name). Take

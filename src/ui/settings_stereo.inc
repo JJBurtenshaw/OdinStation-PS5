@@ -22,7 +22,7 @@ static const Row STEREO_PADS[] = {
 
 static const char *const STEREO_GUNS[] = {"Automatic", "Light Phaser", "Off"};
 static const Row STEREO_GUN[] = {
-    {"Accessories", "Light gun", "Sega's Light Phaser in the Master System's port 1, aimed by tilting the controller (its motion sensor; {R3} centres it); {R2} fires; hold {L2} or {Square} to aim off the screen. Automatic: for Missile Defense 3-D, the 3D game made for it. Its crosshair is drawn into the game's picture, so it shows in the headset too.",
+    {"Accessories", "Light gun", "Sega's Light Phaser in the Master System's port 1, aimed by tilting the controller (its motion sensor; {L3} centres it); {R2} fires; hold {L2} or {Square} to aim off the screen. Automatic: for Missile Defense 3-D, the 3D game made for it. Its crosshair is drawn into the game's picture, so it shows in the headset too.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(md_gun), STEREO_GUNS, 3, 0, NULL},
     {NULL, "Crosshair", "With the Light Phaser: a mark where the controller aims. Off: aim by the game's own sights, as with the real gun.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(crosshair), CROSSHAIR_STYLES, 6, 0, NULL},
@@ -53,12 +53,6 @@ static const Row STEREO_LAUNCH[] = {
 static const Row STEREO_VERSION[] = {
     {SwanStationPS5_TITLE, "Version", SwanStationPS5_TITLE "-PS5 by JJBurtenshaw: the 3D games of the Master System, the Famicom and the arcade in 3D, on the TV or in a PS VR2 headset, with Gearsystem (by Ignacio Sanchez), Mesen (by Sour) and MAME (by MAMEdev).",
      K_INFO, APPLY_NOW, SP_VERSION, true, NO_FIELD, NULL, 0, 0, NULL},
-};
-
-static const Row STEREO_CREDITS[] = {
-    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
-    {NULL, "Emulators", "Gearsystem, the Master System emulator, by Ignacio Sanchez; Mesen, the NES emulator, by Sour; and MAME, the arcade emulator, by MAMEdev; each as a libretro core.", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"Ignacio Sanchez, Sour, MAMEdev"}, 1, 0, NULL},
 };
 
 static const Row STEREO_PEOPLE[] = {
@@ -107,7 +101,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(SYSTEM, "Who's playing", STEREO_PEOPLE),
     SWAP(ABOUT, "Version", STEREO_VERSION),
     DROP(ABOUT, "BIOS"),
-    SWAP(ABOUT, "Created by", STEREO_CREDITS),
+    DROP(ABOUT, "Created by"),
     DROP(ABOUT, "Check for updates"),
     DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };

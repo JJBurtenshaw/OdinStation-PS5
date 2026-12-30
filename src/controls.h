@@ -23,8 +23,18 @@ int controls_kind(const Game *g);
 /* The light gun a game gets with these settings: 0 none, 1 GunCon, 2 Justifier. */
 int controls_gun_for(const Game *g, const Settings *s);
 /* Whether player 2 holds a gun too (with player 1's: controls_gun_for), aimed by the second controller: the Justifiers'
- * pair, a second Virtua Gun (YmirStation), Brave Firefighters' second nozzle (OdinStation) */
+ * pair (CycleStation, MegaStation), a second Virtua Gun (YmirStation),
+ * Brave Firefighters' second nozzle (OdinStation) */
 bool controls_gun2_for(const Game *g, const Settings *s);
+#if defined(STATION_SPLIT_SCREEN)
+/* Settings > Controls > Split screen: the players a game starting now gets, 1 (no split screen) to STATION_SPLIT_SCREEN.
+ * Auto counts the controllers that are on, and they are its players, until controls_stop. */
+int controls_split_players(const Settings *s);
+#endif
+#if defined(STATION_MD)
+/* MegaStation: the multitap in port 1 a game gets with these settings: 0 none, 1 Sega's Team Player, 2 EA's 4 Way Play */
+int controls_md_multitap_for(const Game *g, const Settings *s);
+#endif
 
 /* YmirStation: the Saturn controller connected in port `player` (0 or 1): the one chosen in Settings > Controls, or
  * for Automatic the one the game's disc says it works with; for the game playing (as of controls_start), or for `g` */
@@ -46,14 +56,29 @@ int controls_special_for(const Game *g, const Settings *s);
 /* Before the game loads, and when it stops (the triggers go back to normal). */
 void controls_start(const Game *g, const Settings *s);
 void controls_stop(void);
+#if defined(STATION_WHEEL)
+/* A steering wheel for this game (a driving game, with the wheel on in the settings), or none: with its settings, at
+ * its start or while it runs */
+void controls_wheel(const Game *g, const Settings *s);
+#endif
 /* Each frame, on the buttons the game will see. */
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt);
 bool controls_gun_active(void);
 /* Station: the light gun's crosshair (Settings > Controls > Crosshair), over the game's picture at x, y, w, h on the
  * screen, where the controller aims */
 void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h);
+#if defined(STATION_NAOMI)
+/* Samba de Amigo with a controller in each hand: L3 held on controller `pad` (without R3) for a second makes how it is
+ * held the middle height (true as it does); whether it is played so now; and each maraca's height and angle on the
+ * screen (Settings > Controls > Show maraca heights) */
+bool controls_maraca_centre(int pad, bool held, float dt);
+bool controls_maracas_active(void);
+void controls_draw_maracas(const Settings *s);
+#endif
 /* A setting that picks the controller changed while a game runs. */
 void controls_reconfigure(const Game *g, const Settings *s);
 void controls_recenter(void);
+/* Player `player`'s light gun (0 or 1) aimed again from where the controller points now: L3 */
+void controls_recenter_player(int player);
 
 #endif

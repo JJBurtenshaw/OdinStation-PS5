@@ -29,7 +29,7 @@ static const Row PCE_PADS[] = {
 };
 
 static const Row PCE_PLAYERS[] = {
-    {NULL, "Turbo Tap", "Up to 4 players, each with a PS5 controller, through the Turbo Tap (the multitap), for the games that support it (Bomberman, Dungeon Explorer...).",
+    {NULL, "Turbo Tap", "The Turbo Tap (the multitap) goes in by itself when a second controller is connected: up to 4 players, each with a PS5 controller (Bomberman, Dungeon Explorer...). On: in with one controller too.",
      K_TOGGLE, APPLY_NEXT_GAME, SP_NONE, false, BOOL_FIELD(multitap), OFF_ON, 2, 0, NULL},
 };
 
@@ -47,12 +47,6 @@ static const Row PCE_VERSION[] = {
 static const Row PCE_BIOS[] = {
     {"BIOS", "BIOS", "TurboStation never includes a BIOS. HuCards need none; for CD games, put a dump of your own System Card (syscard3.pce) in the BIOS folder.",
      K_INFO, APPLY_NOW, SP_BIOS, true, NO_FIELD, NULL, 0, 0, NULL},
-};
-
-static const Row PCE_CREDITS[] = {
-    /* About's credits: the emulator (who made the app and the interface: the sidebar; everyone else: Credits and licences) */
-    {NULL, "Emulator", "Geargrafx, the PC Engine emulator, by Ignacio Sanchez (drhelius).", K_INFO, APPLY_NOW, SP_CREDIT, true, NO_FIELD,
-     (const char *const[]){"Ignacio Sanchez"}, 1, 0, NULL},
 };
 
 static const Row PCE_PEOPLE[] = {
@@ -115,7 +109,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(SYSTEM, "Who's playing", PCE_PEOPLE),
     SWAP(ABOUT, "Version", PCE_VERSION),
     DROP(ABOUT, "BIOS"),
-    SWAP(ABOUT, "Created by", PCE_CREDITS),
+    DROP(ABOUT, "Created by"),
     DROP(ABOUT, "Check for updates"),
     DROP(ABOUT, "Check when " SwanStationPS5_TITLE " starts"),
 };

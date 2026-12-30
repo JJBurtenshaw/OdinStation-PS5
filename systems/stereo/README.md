@@ -1,7 +1,9 @@
 <!-- StereoStation's README: the README.md of the StereoStation repository (release-station.sh copies it there; its paths
      are from the repository's root). Its translations, systems/stereo/docs/README.*.md, follow it: change them with
      it. -->
-<p align="center"><img src="systems/stereo/art/stereostation-logo.png" width="240" alt="StereoStation logo"></p>
+<p align="center">
+  <img src="systems/stereo/assets/logo.png" width="60%" alt="StereoStation for PlayStation 5" />
+</p>
 
 # StereoStation-PS5
 

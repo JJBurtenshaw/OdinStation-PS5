@@ -18,6 +18,9 @@
  * or dropped) and eight boxes lit one a frame in turn (a skipped or repeated frame shows as two lit, or a gap). The
  * Frame Pacing test games (systems/stub/test-games) are these, for 120 Hz and VRR.
  *
+ * With Settings > Controls > Split screen, each player has their own part of the picture instead, with their buttons and
+ * their square: what the setting gave, Auto's count of controllers included, seen without an emulator that links.
+ *
  * Only the C library and libretro.h: it is also the smallest example of what the host asks of a core.
  */
 #include "../SwanStationPS5.h"
@@ -54,6 +57,8 @@ static bool pacing;       /* it has one: the pacing test is drawn */
 static char title[48];
 static uint32_t seed; /* from the game file's bytes: its colours */
 static bool loaded;
+static int split = 1;            /* the players on a split screen (Settings > Controls > Split screen), 1 for none */
+static int split_x[4], split_y[4]; /* each one's square, in their part of it */
 
 /* What a save state keeps */
 static struct
@@ -284,6 +289,41 @@ void stub_retro_set_controller_port_device(unsigned port, unsigned device)
     (void)device; /* every port is a RetroPad */
 }
 
+/* The split screen for the next game: each player's own part of the picture, 2 side by side, 3 or 4 in the corners */
+void stub_split_screen(int players)
+{
+    split = players < 1 ? 1 : players > 4 ? 4 : players;
+    for (int p = 0; p < 4; ++p)
+    {
+        split_x[p] = W / 4 - 8;
+        split_y[p] = 80;
+    }
+}
+
+/* Each player's part: their number, their 16 buttons, and a square their D-pad moves */
+static void draw_split(const uint16_t held[4])
+{
+    static const uint32_t COLOURS[4] = {0x4080ff, 0xff5040, 0x40c060, 0xff70c0}; /* the light bar's, by player */
+    const int w = W / 2, h = split > 2 ? H / 2 : H;
+    memset(frame, 0, sizeof(frame));
+    for (int p = 0; p < split; ++p)
+    {
+        const int x = p % 2 * w, y = p / 2 * h;
+        const uint32_t c = COLOURS[p];
+        rect(x + 1, y + 1, w - 2, h - 2, (c >> 2) & 0x3f3f3f);
+        char line[16];
+        snprintf(line, sizeof(line), "PLAYER %d", p + 1);
+        text(x + 8, y + 8, 2, 0xffffff, line);
+        for (int b = 0; b < 16; ++b)
+            rect(x + 8 + b % 8 * 18, y + 30 + b / 8 * 12, 14, 9, (held[p] >> b) & 1 ? 0xffd040 : 0x303040);
+        split_x[p] += ((held[p] >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1) - ((held[p] >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1);
+        split_y[p] += ((held[p] >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1) - ((held[p] >> RETRO_DEVICE_ID_JOYPAD_UP) & 1);
+        split_x[p] = split_x[p] < 1 ? 1 : split_x[p] > w - 17 ? w - 17 : split_x[p];
+        split_y[p] = split_y[p] < 56 ? 56 : split_y[p] > h - 17 ? h - 17 : split_y[p];
+        rect(x + split_x[p], y + split_y[p], 16, 16, c);
+    }
+}
+
 void stub_retro_run(void)
 {
     if (!loaded)
@@ -359,6 +399,8 @@ void stub_retro_run(void)
         for (int b = 0; b < 8; ++b)
             rect(8 + b * 38, 226, 30, 10, (int)(st.frames % 8) == b ? 0x40ff80 : 0x283030);
     }
+    if (split > 1)
+        draw_split(held); /* (in place of all that) */
     if (video_cb)
         video_cb(frame, W, H, W * sizeof(uint32_t));
 

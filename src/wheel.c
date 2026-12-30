@@ -38,7 +38,7 @@ int wheel_frame(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, bool 
     const bool drives = game && s->wheel && odin_retro_odinstation_takes_wheel();
     const bool wanted = s->wheel && (drives || !playing);
     if (drives)
-        plat_wheel_settings(turns[(unsigned)s->wheel_turn % 5], s->wheel_force * 5, s->wheel_flip);
+        plat_wheel_settings(turns[(unsigned)s->wheel_turn % 5], s->wheel_strength * 5, s->wheel_flip);
     plat_wheel_active(wanted, drives);
 
     PlatWheel w;

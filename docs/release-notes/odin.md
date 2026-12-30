@@ -7,8 +7,9 @@
   and Rolling Extreme. Turning the red dial during a game changes its strength
 - **The wheel in the menus**: its D-pad and buttons work the shelf, the settings and the game menu
 - **Settings > Controls > Racing wheel**: the rotation, the force, its direction, or the wheel off
-- **Split screen for 2 to 4 players in Speed Up** (Settings > Controls, or for the game alone): a linked cabinet each, racing
-  each other, with a controller each. Version 2.20 (`speedup.zip`); no save states while it's on
+- **Split screen for 2 to 4 players in Speed Up**: a linked cabinet each, racing each other, with a controller each.
+  Settings > Controls > Split screen is on Auto, as many players as controllers switched on when the game starts; choose
+  Off to play alone. Version 2.20 (`speedup.zip`); no save states in split screen
 - **Rolling Extreme**: braking left with L2 no longer smashes right as well
 
 ## 1.1.0

@@ -31,10 +31,16 @@
                                         * here), tall cases too (Settings > Library > Case size, as YmirStation's) */
 /* #define STATION_DVD_ONLY 1 */       /* every game in a DVD case (an Amaray keep case: PS2, GameCube, Wii...) */
 #define STATION_SPLASH_LINE "Sega Hikaru & Gaelco 3D" /* under the name as the app opens (coverflow.c) */
-#define STATION_ARCADE_ART 1           /* title screens and gameplay pictures from the web (src/core/arcade_art.h) */
+#define STATION_ARCADE_ART 1           /* title screens and gameplay pictures from the web (src/core/odin_art.c) */
+#define STATION_GAME_HELP 1            /* the buttons' help as a game starts (Settings > Controls), Supermodel-PS5's */
+#define STATION_ARCADE_SETS 1          /* an arcade app of its own: a game's MAME sets one game, picked from a menu as it
+                                        * starts, a game on an NFS share copied first (src/main.c) */
 #define STATION_ARCADE_SHELF 1         /* Supermodel-PS5's shelf: each game's title screen or screenshot (Skraper's media
                                         * folders beside the sets) as a poster, one made from its name without; the
                                         * arcade themes (coverflow.c, covers.c, theme.c) */
+#define STATION_SPLIT_SCREEN 4         /* Settings > Controls > Split screen: up to four linked Gaelco 3D cabinets, in the games
+                                        * the core links (cores/odin/odin_libretro.cpp, retro_odinstation_most_linked) */
+#define STATION_SPLIT_HELP "Speed Up (version 2.20): each player on their own part of the screen, with their own controller, 2 side by side, 3 or 4 in the corners. Everyone taps their own {Touchpad} for a coin and presses {Options}. Auto: as many players as controllers connected when the game starts. The other games start as usual."
 #define STATION_NO_CHD 1               /* the core shares no libchdr (src/ra/chd_reader.c: no .chd hashes) */
 #define STATION_NO_BIOS 1              /* no BIOS to describe (src/main.c, app_describe_bios) */
 /* #define STATION_VR_UI 1 */          /* no PS VR2 settings (Settings > PS VR2, the first start's PS VR2 page): Odin

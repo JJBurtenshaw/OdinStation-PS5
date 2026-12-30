@@ -6,3 +6,6 @@ credit1=StereoStation-PS5 by JJBurtenshaw
 credit2=the Station interface by AngelXex
 logo=stereostation-logo.png
 accent=#2a8cff
+systems=Master System, NES and arcade
+splash_font=StereoSans-500.ttf
+splash_colour=#8e9cc0

@@ -11,7 +11,7 @@
 #define SwanStationPS5_TITLE "CycleStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98646"          /* also in systems/snes/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/CycleStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "1.1.1" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "1.2.0" STATION_RC_SUFFIX
 #define STATION_SYSTEM_NAME "Super Nintendo"          /* the system, in the interface's texts */
 #define STATION_CORE_NAME "bsnes"                    /* the emulator */
 #define STATION_USB_FOLDER "snes"                    /* games on a USB drive or extended storage: /mnt/usb0/snes... */
@@ -27,6 +27,8 @@
 #define STATION_JEWEL_ONLY 1           /* no tall cases (their pictures left out) */
 #define STATION_BOXES 1                /* every game in its cardboard box (src/ui/case3d.c, case3d_box) */
 #define STATION_NO_CHD 1               /* the core shares no libchdr (src/ra/chd_reader.c: no .chd hashes) */
+#define STATION_SPLASH 1               /* its wordmark as the app opens, as the arcade apps' (src/ui/coverflow.c) */
+#define STATION_SPLASH_LINE "Super Nintendo and Super Famicom" /* under it (systems= in systems/snes/station.txt: the launch screen's) */
 #define STATION_VRR 1                  /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_EMU_THREAD 1           /* heavy games run on a thread of their own (src/core/host.c, Settings > System) */
 

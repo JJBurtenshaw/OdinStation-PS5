@@ -6,3 +6,6 @@ credit1=CycleStation-PS5 by JJBurtenshaw
 credit2=bsnes by Near - interface by AngelXex
 accent=#8a6cd8
 logo=cyclestation-logo.png
+systems=Super Nintendo and Super Famicom
+splash_font=SnesSans-500.ttf
+splash_colour=#9a93b8

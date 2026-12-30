@@ -36,9 +36,52 @@ void plat_set_lightbar(int port, uint32_t rgb);
  * (plat_poll, rumble, light bar, triggers) are players. */
 void plat_set_player_order(const int order[SwanStationPS5_MAX_PADS]);
 void plat_player_order(int order[SwanStationPS5_MAX_PADS]);
+/* Split screen's Auto: how many controllers are switched on (PadState.connected is set for every signed-in user on the PS5,
+ * even with their controller off), those put first in the players' order until plat_split_pads_end */
+int plat_split_pads(void);
+void plat_split_pads_end(void);
+#if defined(STATION_KEYBOARD)
+/* A USB keyboard, for a game that is typed (src/platform/ps5_keyboard.c): opened as the game starts (false when the
+ * console doesn't let it), read each frame (held[usage] 1 for each key down, by its USB HID usage; false with none
+ * plugged in), closed as the game ends. */
+void plat_keyboard_preload(void); /* before the storage is unlocked: the console's library loaded */
+bool plat_keyboard_open(void);
+bool plat_keyboard_read(uint8_t held[256]);
+void plat_keyboard_close(void);
+bool plat_keyboard_wanted(void); /* open: its keys aren't the controller's (PC) */
+#endif
+#if defined(STATION_WHEEL)
+/* A steering wheel (a Logitech G29) as player 1's, for the driving games (src/platform/ps5_wheel_game.c;
+ * nothing on a PC). Started as such a game starts, or again with other settings while it runs: the steering's lock to
+ * lock in degrees, the force feedback's strength (0 off, 100 full), its push turned round. Stopped as the game ends,
+ * before the app closes or starts again (it waits, half a second at most, until the motor is let go of). */
+void plat_wheel_start(int degrees, int force_percent, bool invert);
+void plat_wheel_stop(void);
+/* steer -32768 (left) to 32767, the pedals 0 to 65535; false with no wheel. Its buttons (BTN_* bits) are also in
+ * player 1's pad (plat_poll). */
+bool plat_wheel_read(int *steer, int *gas, int *brake);
+uint32_t plat_wheel_buttons(void);
+bool plat_wheel_active(void); /* started: the menus' reader (ps5_wheel.h) leaves the wheel to this one */
+/* The red dial since the last call: clicks (+ clockwise), and presses let go. Asked each frame in play; what it did
+ * while not asked (a menu was up) is dropped. */
+void plat_wheel_dial(int *steps, int *presses);
+/* The game's force, sent each frame: whether it runs the wheel's motor, a spring (0..32767) to a centre (-32768 left to
+ * 32767), a damper (0..32767), a push (-32768 left to 32767 right), a shake (0..32767) and its period in ms. With none
+ * sent for a quarter of a second (a menu over the game) the wheel rests. */
+void plat_wheel_force(bool on, int spring, int center, int damper, int push, int shake, int shake_period);
+/* The most the spring and the damper may pull, however far or fast the wheel turns, 0 to 255 (all of it, until set) */
+void plat_wheel_force_most(int spring, int damper);
+#endif
 const char *plat_pad_name(int port); /* the PS5 user holding it, or the controller's name */
 /* DualSense extras; nothing happens where they aren't supported */
-void plat_pad_motion(bool on); /* PadState.quat while on */
+int plat_pad_user(int port); /* the PS5 user signed in on it, -1 none */
+void plat_pad_motion(bool on); /* PadState.quat and gyro while on */
+#if defined(STATION_NAOMI)
+/* The controllers' speakers (ps5_pad_speaker.c), asked for each frame they are wanted, and a maraca's rattle from
+ * one, strength 0..1 */
+void plat_pad_speakers(bool on);
+void plat_pad_rattle(int port, float strength);
+#endif
 void plat_pad_touch(bool on);  /* PadState.touching / touch_x / touch_y while on */
 typedef struct
 {
@@ -58,7 +101,7 @@ enum
 void plat_pad_triggers(int port, PlatTrigger l2, PlatTrigger r2);
 int plat_pad_battery(int port); /* 0..100, -1 when unknown */
 #if defined(STATION_ODIN)
-/* A Logitech G29 (ps5_wheel.c; never connected on a PC). It is looked for only while active: in the
+/* A Logitech G29 (odin_wheel.c; never connected on a PC). It is looked for only while active: in the
  * games that take it, and in the menus */
 typedef struct
 {

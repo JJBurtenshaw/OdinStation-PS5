@@ -1074,8 +1074,10 @@ void LinkedBoard::mix()
 		sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(ready));
 }
 
-/* The players the host asks for on linked cabinets (Settings > Controls > Split screen): 1 for the game alone. Only
- * the sets it has been tried with. */
+/* The most cabinets of a set that are linked on a split screen, 1 for none: only the sets it has been tried with */
+static unsigned most_linked(const std::string &set) { return set == "speedup" ? LinkedBoard::MOST : 1; }
+
+/* The players the host asks for on linked cabinets (Settings > Controls > Split screen): 1 for the game alone */
 static unsigned linked_players(const Game &game)
 {
 	retro_variable asked{ "odin_linked_players", nullptr };
@@ -1084,11 +1086,7 @@ static unsigned linked_players(const Game &game)
 	const unsigned players = static_cast<unsigned>(std::clamp(std::atoi(asked.value), 1, static_cast<int>(LinkedBoard::MOST)));
 	if (players < 2 || !game.link.cabinets)
 		return 1;
-	if (game.name != "speedup") {
-		say(RETRO_LOG_WARN, "%s: no split screen yet, one machine alone", game.name.c_str());
-		return 1;
-	}
-	return std::min(players, game.link.cabinets);
+	return std::min({ players, game.link.cabinets, most_linked(game.name) });
 }
 
 RollextBoard::~RollextBoard()
@@ -1609,6 +1607,16 @@ extern "C" int retro_odinstation_left_stick_analog(void)
 			}
 	return 0;
 }
+
+/* The most players the game at that path links on a split screen, 1 for none (src/core/host.c, as it loads) */
+std::string set_of(const std::string &path);
+extern "C" int retro_odinstation_most_linked(const char *path)
+{
+	return path ? static_cast<int>(most_linked(set_of(path))) : 1;
+}
+
+/* Whether the running game is linked cabinets on a split screen, which have no save states (the game menu) */
+extern "C" int retro_odinstation_linked(void) { return running && running->board->machines() > 1; }
 
 /* Whether the game has pedals (a gas or a brake on R2 / L2): Settings > Controls > Trigger effects, Automatic, firms
  * the triggers up like pedals in those games (src/controls.c) */

@@ -49,8 +49,12 @@
 #include "profiles/vb.h"
 #elif defined(STATION_SYSTEM_STEREO)
 #include "profiles/stereo.h"
+#elif defined(STATION_SYSTEM_NAOMI)
+#include "profiles/naomi.h"
 #elif defined(STATION_SYSTEM_ODIN)
 #include "profiles/odin.h"
+#elif defined(STATION_SYSTEM_CHIHIRO)
+#include "profiles/chihiro.h"
 /* NEW-STATION: tools/new-station.py adds a new system's profile here */
 #else
 #include "profiles/saturn.h"
@@ -68,6 +72,7 @@
 #define STATION_NO_SERIAL_TAG tr("No serial")
 #endif
 #define SwanStationPS5_PATH_MAX 512
+#define GUN_SHIFT_MAX 120 /* Settings > Controls > Move shots left or right (gun_shift) */
 #define GAME_FOLDERS_MAX 8 /* Settings > System > Games folders: how many of them */
 
 /* Pad bits use RetroPad numbering so the host can hand the mask to the core
@@ -103,6 +108,7 @@ typedef struct
     uint8_t l2, r2;    /* how far the triggers are pressed, 0..255 */
     bool motion;       /* quat holds the controller's orientation */
     float quat[4];     /* x, y, z, w */
+    float gyro[3];     /* how fast it turns, rad/s, while motion is set */
     /* the light gun (filled in by SwanStationPS5): -32767..32767 across the picture */
     int16_t gun_x, gun_y;
     bool gun_offscreen;
@@ -110,7 +116,15 @@ typedef struct
     bool touching;
     uint16_t touch_x, touch_y; /* 0..1919, 0..1079 */
     int16_t mouse_dx, mouse_dy;
+    uint32_t wheel_paddles; /* NaomiStation: a steering wheel's paddles, BIT(BTN_L1) and BIT(BTN_R1), not in `buttons` */
 } PadState;
+
+/* Settings.split_screen, as it is saved (Supermodel's LinkedPlayers has the same values): 2 to 4 is that many players */
+enum SplitScreen
+{
+    SPLIT_AUTO = 0, /* as many as controllers connected when the game starts */
+    SPLIT_OFF = 1
+};
 
 enum UpscaleFilter
 {
@@ -137,10 +151,8 @@ typedef struct
     int internal_res; /* the core's scale, 1..16 (1 native) */
     int odin_res;     /* OdinStation: the 3D's scale, 0 Automatic (by the screen), 1..4 (1 native); its own, as internal_res was saved as 9 by 1.0.0 */
     int odin_flat;    /* OdinStation: its 2D above 1x: 0 as sharp as the 3D, 1 on the board's pixels, 2 as the board */
-    int odin_linked;  /* OdinStation: linked cabinets on a split screen: 0 off, 1..3 = 2 to 4 players */
-    bool wheel;       /* OdinStation: a Logitech G29 drives the racing games (src/wheel.c) */
-    int wheel_turn;   /* its rotation, lock to lock: 0 180, 1 270, 2 360, 3 540, 4 900 degrees */
-    int wheel_force;  /* its force feedback: 0 off, 1..20 = 5 to 100 %, a step a click of its dial */
+    int wheel_turn;   /* OdinStation's G29 (`wheel` below turns it on; src/wheel.c): its rotation, lock to lock: 0 180, 1 270, 2 360, 3 540, 4 900 degrees */
+    int wheel_strength; /* its force feedback: 0 off, 1..20 = 5 to 100 %, a step a click of its dial */
     bool wheel_flip;  /* the force the other way */
     int upscale;      /* 1..4: prescale before the final scale */
     int upscale_filter; /* enum UpscaleFilter */
@@ -168,6 +180,21 @@ typedef struct
     bool hide_unlicensed; /* the shelf leaves out games tagged (Unl) */
     bool setup_next_start; /* the setup before the shelf at the next start (then off) */
     bool menu_reminder; /* the "Hold L3 + R3 to open the game menu" notice when a game starts */
+    int xbased_res;   /* ChihiroStation: xbased's render scale, per game: 0 Auto (by screen), 1 640x480, 2 2x, 3 3x, 4 4x */
+    bool wheel;             /* STATION_WHEEL (ChihiroStation, NaomiStation): a steering wheel plays the driving games */
+    int wheel_range;        /* its lock to lock: 0..4 = 180, 270, 360, 540, 900 degrees */
+    int wheel_force;        /* its force feedback, 0 (off) to 100 % */
+    bool wheel_force_invert; /* the force's push turned round */
+    bool maracas;          /* NaomiStation: Samba de Amigo with a controller in each hand */
+    int maraca_high;       /* degrees above level from which a maraca is held high */
+    int maraca_low;        /* and below level, low */
+    bool maraca_cross;     /* a controller pointed across plays the other hand's side */
+    int maraca_side;       /* degrees across from which it does */
+    int maraca_shake;      /* how light a shake counts, 1 (hard) to 10 */
+    bool maraca_reverse;   /* high and low the other way round */
+    bool maraca_sound;     /* a rattle from the shaken controller's speaker */
+    bool maraca_show;      /* each maraca's height and angle on the screen */
+    int flycast_res;  /* NaomiStation: Flycast's internal resolution, per game: 0 Automatic (2x for a 2D game, else 1440x1080), 1 640x480, 2 1280x960, 3 1440x1080, 4 1920x1440 */
     int game_help;    /* the buttons' help as a game starts: 0 off, 1..4 = 3, 5, 10, 15 s (OdinStation, as Supermodel-PS5's) */
     int notice_time;  /* how long notices stay up: 0 short (half), 1 normal, 2 long (1.5x), 3 longer (double) */
     int language;     /* enum Lang in i18n.h */
@@ -204,6 +231,7 @@ typedef struct
     int lightbar;         /* 0 left to the system, 1 player colours, 2 the game's cover colour, 3 red in analog mode / off in digital */
     int stick_deadzone;   /* 0 off, 1..4: 5, 10, 15, 20 % of the stick's travel ignored */
     int stick_response;   /* 0 normal, 1 precise (slow near the centre), 2 quick */
+    bool free_play;       /* ChihiroStation: the games on free play (else a credit takes a coin) */
     int trigger_effects;  /* DualSense triggers: 0 off, 1 automatic (pedal / gun click), then one feel for every game: click, light click, firm, buzz */
     bool racing_triggers; /* R2 and Cross swap places, and L2 and Square (off by default) */
     int rumble_feel;      /* 0 classic, 1 soft, 2 punchy, 3 punchy and in the triggers */
@@ -275,6 +303,8 @@ typedef struct
                              * 3 the Justifier */
     int md_gun;             /* MegaStation: a light gun in port 2, aimed the same way: 0 Automatic, 1 the Menacer, 2 none,
                              * 3 the Justifier */
+    int md_multitap;        /* MegaStation: a multitap in port 1 for players 3 and 4: 0 Automatic (the games made for one),
+                             * 1 none, 2 Sega's Team Player, 3 EA's 4 Way Play */
     int vb_view;            /* RedStation: the TV's 3D view (src/core/stereo.h, StereoView): 0 one eye, 1 red/cyan, 2 red/blue,
                              * 3 a 3D TV's side by side, 4 cross-eyed */
     int stereo_shift;       /* StereoStation: the eyes' pictures moved apart (+) or together (-), in pixels: a game's
@@ -292,6 +322,12 @@ typedef struct
     bool vr_theme_bg;       /* the headset's shelf on the theme's background; off (the default): on black */
     bool negcon;          /* racing games that take a NeGcon: analog gas and brake on R2 / L2 */
     bool touch_mouse;     /* mouse games: the touchpad moves the pointer */
+    bool touchpad_aim;    /* NaomiStation's touchscreen games: a finger on the touchpad points and touches (off: the
+                           * controller's motion aims, as a light gun's, R2 touches) */
+    int gun_shift;        /* NaomiStation's Atomiswave gun games: shots moved left (-) or right (+), in the game's pixels */
+    int f355_view;        /* NaomiStation: how F355 Challenge's three screens are shown: MULTIBOARD_* (src/core/host.h), not the main board */
+    int f355_seats;       /* NaomiStation: split screen for two (F355 Challenge Twin, Virtual-On, SlashOut...): 0 with a second controller, 1 off, 2 on */
+    int split_screen;     /* the apps with STATION_SPLIT_SCREEN: SPLIT_AUTO, SPLIT_OFF, or 2 to 4 players */
     int run_ahead;        /* 0 off, 1 to 10 frames less input lag */
     bool fast_effects;    /* screen effects on the GPU, without the software copy */
     bool fsr;             /* FSR 1 scales the picture before the shader */

@@ -36,6 +36,7 @@ jobs:
           case "${GITHUB_REPOSITORY#*/}" in
             MegaStation*) system=md ;; CycleStation*) system=snes ;; TurboStation*) system=pce ;;
             RedStation*) system=vb ;; StereoStation*) system=stereo ;; YmirStation*) system=saturn ;;
+            ChihiroStation*) system=chihiro ;; NaomiStation*) system=naomi ;;
             *) system=stub ;;
           esac
           echo "SYSTEM=$system" >> "$GITHUB_ENV"
@@ -101,6 +102,8 @@ jobs:
           name: ${{ env.APP_ID }}
           path: dist/${{ env.APP_ID }}.zip
           if-no-files-found: error
+          # short: the Actions storage is shared by all the repositories, and builds kept longer fill it
+          retention-days: 3
 
       - name: Find the disc daemon payload
         run: |
@@ -113,3 +116,4 @@ jobs:
           name: ${{ env.DAEMON }}
           path: dist/${{ env.DAEMON }}.elf
           if-no-files-found: error
+          retention-days: 3

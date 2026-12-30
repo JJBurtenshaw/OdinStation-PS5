@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""TurboStation's own artwork, made from its two source pictures (systems/pce/art):
+"""TurboStation's own artwork, made from its three source pictures (systems/pce/art):
 
   turbostation-logo-source.png        the logo, transparent around it (or on black: cut out of it), 1254x1254
   turbostation-background-source.png  the background (16:9)
+  turbostation-wordmark-source.png    the wide logo, transparent around it
 
 into
   systems/pce/art/turbostation-logo.png       the logo cut out of its black (transparent around it, its glow kept
                                               soft), 1024 wide: tools/make-ymirstation-case-textures.py --system pce
                                               puts it on the case
   systems/pce/sce_sys/icon0.png               the app's icon on the PS5 home screen (512x512)
-  systems/pce/sce_sys/pic0.dds, pic1.dds       the home screen's and launch screen's background: the background
-                                              at 3840x2160, through tools/make_dds.py
+  systems/pce/sce_sys/pic0.dds                the home screen's background: the background at 3840x2160, through
+                                              tools/make_dds.py
+  systems/pce/sce_sys/pic1.dds                the launch screen: the opening splash's picture (tools/station_splash.py)
+  systems/pce/assets/logo.png, splash_bg.jpg  the opening splash's wide logo, and the background blurred and darkened
   systems/pce/assets/nocover.png              the picture of a game whose cover hasn't come (500x500)
 
 Replace a source picture with a better one of the same kind and run, from the repository:
@@ -30,12 +33,16 @@ from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from station_icon import make_icon  # noqa: E402
+from station_splash import make_splash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ART = ROOT / "systems" / "pce" / "art"
 SCE = ROOT / "systems" / "pce" / "sce_sys"
 ASSETS = ROOT / "systems" / "pce" / "assets"
 FONT = ASSETS / "fonts" / "ArchivoBlack-400.ttf"
+SPLASH_LINE = "PC Engine / TurboGrafx-16, CD-ROM² and SuperGrafx"  # STATION_SPLASH_LINE in src/profiles/pce.h
+SPLASH_FONT = ASSETS / "fonts" / "TurboSans-500.ttf"  # the default theme's font and text_dim (src/ui/theme.c)
+SPLASH_COLOUR = (0x9A, 0x96, 0x8F)
 
 
 def cut_out(img):
@@ -98,11 +105,16 @@ def main():
     d.text(((500 - (r - l)) / 2 - l, 385 - t), "No cover", font=f, fill=(226, 222, 216))
     no.convert("RGB").save(ASSETS / "nocover.png", optimize=True)
 
+    # the opening splash, and the launch screen the same
+    load = big.with_name("load.png")
+    make_splash(ART / "turbostation-wordmark-source.png", background, ASSETS, SPLASH_LINE, SPLASH_FONT, SPLASH_COLOUR).save(load)
+
     subprocess.run([sys.executable, str(ROOT / "tools" / "make_dds.py"),
-                    str(big), str(SCE / "pic0.dds"), str(big), str(SCE / "pic1.dds")], check=True)
+                    str(big), str(SCE / "pic0.dds"), str(load), str(SCE / "pic1.dds")], check=True)
     big.unlink()
+    load.unlink()
     print("wrote", ART / "turbostation-logo.png", SCE / "icon0.png",
-          SCE / "pic0.dds", SCE / "pic1.dds", ASSETS / "nocover.png")
+          SCE / "pic0.dds", SCE / "pic1.dds", ASSETS / "nocover.png", ASSETS / "logo.png", ASSETS / "splash_bg.jpg")
 
 
 if __name__ == "__main__":

@@ -6,3 +6,6 @@ credit1=MegaStation-PS5 by JJBurtenshaw
 credit2=BlastEm by Michael Pavone - interface by AngelXex
 accent=#e03a3a
 logo=megastation-logo.png
+systems=Sega Mega Drive / Genesis, Sega CD and 32X
+splash_font=GenesisSans-500.ttf
+splash_colour=#97979f

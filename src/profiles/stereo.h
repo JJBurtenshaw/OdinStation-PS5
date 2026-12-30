@@ -35,6 +35,8 @@
 #define STATION_NO_BIOS 1              /* no BIOS to describe (src/main.c, app_describe_bios) */
 #define STATION_VR 1                   /* PS VR2 (src/platform/vr/vr.cpp, third_party/hmd2): each eye its own picture */
 #define STATION_VR_UI 1                /* and its settings: Settings > PS VR2, and the first start's PS VR2 page */
+#define STATION_SPLASH 1               /* its wordmark as the app opens, as the arcade apps' (src/ui/coverflow.c) */
+#define STATION_SPLASH_LINE STATION_SYSTEM_NAME /* under it (systems= in systems/stereo/station.txt: the launch screen's) */
 
 /* Its settings rows (src/ui/) and its credits (Settings > About) */
 #define STATION_SETTINGS_INC "settings_stereo.inc"

@@ -1,30 +1,26 @@
 /*
- * OdinStation - Logitech G29 force feedback over USB (ps5_wheel_usb.c, after
- * thenayr's VIVR), as Supermodel-PS5 has it. Called from ps5_wheel.c's motor
- * thread only.
+ * A Logitech G29's motor, over USB (ps5_wheel_usb.c). Called from ps5_wheel_game.c's thread only.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#pragma once
+#ifndef STATION_PS5_WHEEL_USB_H
+#define STATION_PS5_WHEEL_USB_H
 
-#include <stdint.h>
+/* Finds the G29 among the console's USB devices and readies its output endpoint: 0, or -1 (the
+ * reason logged) */
+int wheel_usb_open(void);
+void wheel_usb_close(void);
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+/* Each: 0 when the wheel took the command, else a USB error or -errno.
+ * A constant force: -127 (to the right) to 127 (to the left), 0 stops it */
+int wheel_usb_force(int level);
+/* The game's spring: its stiffness, 0 (none) to 32767, the angle it pulls to, -32768 to 32767
+ * across the wheel's whole 900 degrees, and the most it may pull, 0 to 255 */
+int wheel_usb_spring(int stiffness, int center, int most);
+/* The resistance to turning, 0 (none) to 32767, and the most of it, 0 to 255 */
+int wheel_usb_damper(int strength, int most);
+/* The wheel's own centring spring, 0 (off) to 100 % */
+int wheel_usb_autocentre(unsigned percent);
+/* The RPM lights: 0 to 5 lit from each side */
+int wheel_usb_lights(unsigned count);
 
-// Finds the G29 among the console's USB devices and readies its output
-// endpoint: 0, or -1 (the reason logged)
-int ps5_wheel_usb_open(void);
-void ps5_wheel_usb_close(void);
-
-// Each: 0 when the wheel took the command, else a USB error or -errno.
-// A constant force, -127 to 127 (0 stops it)
-int ps5_wheel_usb_force(int level);
-// The centring spring, 0 (off) to 100 %
-int ps5_wheel_usb_spring(unsigned pct);
-// The RPM lights: 0 to 5 lit
-int ps5_wheel_usb_leds(unsigned count);
-
-#ifdef __cplusplus
-}
 #endif

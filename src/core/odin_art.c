@@ -1,17 +1,17 @@
-/* OdinStation's title screens and gameplay pictures (src/core/arcade_art.h), as NaomiStation's: libretro-thumbnails'
+/* OdinStation's title screens and gameplay pictures (src/arcade.h), as NaomiStation's: libretro-thumbnails'
  * MAME folder where it has the set, else ArcadeDB's pictures of MAME's set by its name. libretro-thumbnails has only
  * the Gaelco 3D games (Radikal Bikers, Speed Up, Surf Planet); ArcadeDB has the rest. */
 #include "../SwanStationPS5.h"
 
 #if defined(STATION_ARCADE_ART) && defined(STATION_ODIN)
-#include "arcade_art.h"
+#include "../arcade.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
-#define ARCADE_ART_ADB "https://adb.arcadeitalia.net/media/mame.current/"
+#define ODIN_ART_ADB "https://adb.arcadeitalia.net/media/mame.current/"
 #define ARCADE_ART_LIBRETRO "https://raw.githubusercontent.com/libretro-thumbnails/MAME/master/"
 
 static const struct
@@ -78,7 +78,7 @@ bool arcade_art_url(const char *set, bool snap, char *url, size_t size)
             return true;
         }
         /* (the URL holds "arcadeitalia": a miss there is asked again next session, src/covers.c) */
-        snprintf(url, size, "%s%s/%s.png", ARCADE_ART_ADB, snap ? "ingames" : "titles",
+        snprintf(url, size, "%s%s/%s.png", ODIN_ART_ADB, snap ? "ingames" : "titles",
                  ART[i].mame ? ART[i].mame : ART[i].set);
         return true;
     }

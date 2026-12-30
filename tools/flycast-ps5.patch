@@ -1,0 +1,2383 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0115233..14c8371 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -753,7 +753,7 @@ add_subdirectory(core/deps/nowide EXCLUDE_FROM_ALL)
+ target_link_libraries(${PROJECT_NAME} PRIVATE nowide::nowide)
+ 
+ if(NOT MINIUPNP_FOUND)
+-	if(NINTENDO_SWITCH)
++	if(NINTENDO_SWITCH OR PS5)
+ 		target_compile_definitions(${PROJECT_NAME} PRIVATE FEAT_NO_MINIUPNPC)
+ 	else()
+ 		option(UPNPC_BUILD_SHARED "Build shared library" OFF)
+@@ -1042,6 +1042,10 @@ else()
+ 			core/linux/context.cpp
+ 			core/linux/posix_vmem.cpp
+ 			core/linux/unwind_info.cpp)
++	if(PS5)
++		# NaomiStation: the libc functions the console lacks
++		target_sources(${PROJECT_NAME} PRIVATE core/linux/ps5_libc.c)
++	endif()
+ 	if(NINTENDO_SWITCH)
+ 		add_subdirectory(shell/switch)
+ 	endif()
+diff --git a/core/build.h b/core/build.h
+index 6ea5355..bea7f19 100755
+--- a/core/build.h
++++ b/core/build.h
+@@ -113,6 +113,11 @@
+ 	&& !defined(__SWITCH__) && !defined(LIBRETRO) && !defined(__NetBSD__) && !defined(__OpenBSD__)
+ #define NAOMI_MULTIBOARD
+ #endif
++// NaomiStation: the multiboard games (F355 Challenge) in the libretro core, each board a copy of the core in the same
++// process (the app links the core twice), their shared memory the app's (flycast_multiboard_setup, libretro.cpp)
++#if defined(LIBRETRO) && defined(NAOMISTATION_MULTIBOARD) && !defined(NAOMI_MULTIBOARD)
++#define NAOMI_MULTIBOARD
++#endif
+ 
+ // TARGET PLATFORM
+ #define GD_CLOCK 33868800						//GDROM XTAL -- 768fs
+diff --git a/core/hw/maple/maple_jvs.cpp b/core/hw/maple/maple_jvs.cpp
+index d01240f..d7dd678 100644
+--- a/core/hw/maple/maple_jvs.cpp
++++ b/core/hw/maple/maple_jvs.cpp
+@@ -1594,7 +1594,8 @@ MIEImpl::MIEImpl()
+ 		{
+ 			io_boards.push_back(std::make_unique<jvs_837_13844>(1, this));
+ 		}
+-		else if (gameId == "SAMBA DE AMIGO")
++		else if (gameId == "SAMBA DE AMIGO"
++				|| gameId == "SAMBA DE AMIGO Ver.2000")	// NaomiStation: its maracas lean the same way
+ 		{
+ 			io_boards.push_back(std::make_unique<jvs_837_13844_samba>(1, this));
+ 		}
+diff --git a/core/hw/naomi/gdcartridge.cpp b/core/hw/naomi/gdcartridge.cpp
+index f895ad6..21fc1b4 100644
+--- a/core/hw/naomi/gdcartridge.cpp
++++ b/core/hw/naomi/gdcartridge.cpp
+@@ -20,9 +20,12 @@
+ #include "hw/mem/addrspace.h"
+ #include "serialize.h"
+ #include "hw/sh4/sh4_sched.h"
++#include "hw/sh4/sh4_mem.h"
+ #include "naomi.h"
+ #include "oslib/i18n.h"
++#include "oslib/oslib.h"
+ #include <algorithm>
++#include <chrono>
+ 
+ /*
+ 
+@@ -451,15 +454,134 @@ void GDCartridge::read_gdrom(Disc *gdrom, u32 sector, u8* dst, u32 count, LoadPr
+ 	gdrom->ReadSectors(sector + 150, count, dst, 2048, false, progress);
+ }
+ 
++// NaomiStation: how far the start-up is. The BIOS reads the game's program from the DIMM board word by word, and the
++// game its own data by DMA. It's over when the game has loaded what it starts with (no DMA for a second), or plays a
++// sound; the limits are for a game that does neither, and for the BIOS's test menu, where no game starts.
++namespace
++{
++enum BootPhase { BootOver, BootBios, BootProgram, BootGame };
++constexpr u32 BOOT_PROGRAM_SIZE = 64_KB;	// more than the header the BIOS looks at first
++constexpr u32 BOOT_BIOS_LIMIT = 1500;		// frames
++constexpr u32 BOOT_GAME_LIMIT = 1800;
++constexpr u32 BOOT_PROGRAM_QUIET = 600;
++constexpr u32 BOOT_GAME_QUIET = 60;
++constexpr u32 BOOT_SOUND_FROM = 90;			// after the program: the end of the BIOS's own sound isn't the game's
++std::atomic<int> bootPhase { BootOver };
++std::atomic<u32> bootFrame, bootProgramFrame, bootReadFrame, bootProgramBytes;
++
++void bootStart()
++{
++	bootFrame = bootProgramFrame = bootReadFrame = bootProgramBytes = 0;
++	bootPhase = BootBios;
++}
++
++void bootRead(u32 size, bool dma)
++{
++	const int phase = bootPhase;
++	if (phase == BootOver)
++		return;
++	bootReadFrame = bootFrame.load();
++	if (phase == BootBios)
++	{
++		if ((bootProgramBytes += size) >= BOOT_PROGRAM_SIZE)
++		{
++			bootProgramFrame = bootFrame.load();
++			bootPhase = BootProgram;
++		}
++	}
++	else if (dma)
++		bootPhase = BootGame;
++}
++}
++
++void gdBootFrame(bool sound)
++{
++	const int phase = bootPhase;
++	if (phase == BootOver)
++		return;
++	const u32 frame = ++bootFrame;
++	const u32 quiet = frame - bootReadFrame;
++	const u32 played = frame - bootProgramFrame;
++	bool over;
++	if (phase == BootBios)
++		over = frame > BOOT_BIOS_LIMIT;
++	else
++		over = quiet > (phase == BootGame ? BOOT_GAME_QUIET : BOOT_PROGRAM_QUIET)
++			|| played > BOOT_GAME_LIMIT
++			|| (sound && played > BOOT_SOUND_FROM);
++	if (over)
++	{
++		NOTICE_LOG(NAOMI, "GD-ROM: started after %d frames", frame);
++		bootPhase = BootOver;
++	}
++}
++
++bool gdBooting()
++{
++	return bootPhase != BootOver;
++}
++
++// The screen is there while its countdown, in frames from 18000, runs down in the game's memory: no other sign is
++// needed, and Start is let go as soon as it stops, so the title screen never sees a press of its own
++namespace
++{
++constexpr u32 SKIP_COUNTDOWN = 0x0da06d9c;	// Ikaruga's (one version only, GDL-0010)
++constexpr u32 SKIP_FROM = 18000;
++constexpr u32 SKIP_FRAMES = 3000;			// from the machine's start: the screen comes at 1050
++constexpr int SKIP_SEEN = 3;				// times it's seen running down before Start is pressed
++constexpr int SKIP_STILL = 3;				// frames without a change: it has stopped
++constexpr int SKIP_HOLD = 60;				// frames Start is held at most
++std::atomic<bool> skipScreen;
++u32 skipLast, skipFrame;
++int skipSeen, skipStill, skipHeld;
++
++void skipStart(bool on)
++{
++	skipLast = skipFrame = 0;
++	skipSeen = skipStill = skipHeld = 0;
++	skipScreen = on;
++}
++}
++
++bool gdPressStart()
++{
++	if (!skipScreen)
++		return false;
++	const u32 count = *(const u32 *)&mem_b[SKIP_COUNTDOWN & RAM_MASK];
++	if (count >= SKIP_FROM || count < SKIP_FROM - SKIP_FRAMES || count > skipLast || skipLast - count > 4)
++		skipSeen = 0;		// not there, or only just
++	else if (count < skipLast)
++	{
++		skipSeen++;
++		skipStill = 0;
++	}
++	else
++		skipStill++;
++	skipLast = count;
++	const bool there = skipSeen >= SKIP_SEEN && skipStill < SKIP_STILL;
++	if (++skipFrame > SKIP_FRAMES || skipHeld >= SKIP_HOLD || (skipHeld > 0 && !there))
++	{
++		if (skipHeld > 0)
++			NOTICE_LOG(NAOMI, "GD-ROM: the brightness screen %s", there ? "stays: Start didn't end it" : "skipped");
++		skipScreen = false;
++		return false;
++	}
++	if (there)
++		skipHeld++;
++	return there;
++}
++
+ void GDCartridge::device_start(LoadProgress *progress, std::vector<u8> *digest)
+ {
++	endReadAhead();
+ 	if (dimm_data != NULL)
+ 	{
+ 		free(dimm_data);
+ 		dimm_data = NULL;
+ 	}
+ 	dimm_data_size = 0;
+-	loadedSegments.clear();
++	loadedSegments.reset();
++	fileSegments = 0;
+ 
+ 	char name[128];
+ 	memset(name,'\0',128);
+@@ -522,6 +644,31 @@ void GDCartridge::device_start(LoadProgress *progress, std::vector<u8> *digest)
+ 					WARN_LOG(NAOMI, "Opening parent chd failed: %s", e.what());
+ 				}
+ 			}
++			if (gdrom == nullptr)
++			{
++				// NaomiStation: MAME's own layout, the CHDs in a chds folder beside the roms folder
++				// (mame/roms/ikaruga.zip, mame/chds/ikaruga/gdl-0010.chd); the parent set's folder too
++				std::string mame(parent);
++				while (!mame.empty() && (mame.back() == '/' || mame.back() == '\\'))
++					mame.pop_back();
++				const size_t cut = mame.find_last_of("/\\");
++				if (cut != std::string::npos)
++				{
++					mame = mame.substr(0, cut + 1) + "chds/";
++					const std::string sets[] = { get_file_basename(settings.content.fileName),
++							gdrom_parent_name != nullptr ? std::string(gdrom_parent_name) : std::string() };
++					for (const std::string& set : sets)
++					{
++						if (set.empty() || gdrom != nullptr)
++							continue;
++						try {
++							gdrom = std::unique_ptr<Disc>(OpenDisc(mame + set + "/" + gdrom_name + ".chd", digest));
++						} catch (const FlycastException& e) {
++							WARN_LOG(NAOMI, "Opening chd in MAME's chds folder failed: %s", e.what());
++						}
++					}
++				}
++			}
+ 			if (gdrom == nullptr)
+ 				throw NaomiCartException(strprintf(i18n::T("Naomi GDROM: Cannot open %s.chd"), gdrom_path.c_str()));
+ 		}
+@@ -600,11 +747,24 @@ void GDCartridge::device_start(LoadProgress *progress, std::vector<u8> *digest)
+ 			if (dimm_data_size != file_rounded_size)
+ 				memset(dimm_data + file_rounded_size, 0, dimm_data_size - file_rounded_size);
+ 
+-			loadedSegments.resize(dimm_data_size / SEGMENT_SIZE);
+-			std::fill(loadedSegments.begin() + (file_rounded_size + SEGMENT_SIZE - 1) / SEGMENT_SIZE,
+-					loadedSegments.end(), true);
++			const u32 segments = dimm_data_size / SEGMENT_SIZE;
++			fileSegments = std::min((file_rounded_size + SEGMENT_SIZE - 1) / SEGMENT_SIZE, segments);
++			loadedSegments = std::make_unique<std::atomic<bool>[]>(segments);
++			for (u32 i = 0; i < segments; i++)
++				loadedSegments[i] = i >= fileSegments;
+ 
+ 			des_generate_subkeys(rev64(key), des_subkeys);
++			bootStart();
++			skipStart(strcmp(gdrom_name, "gdl-0010") == 0);
++			waits = 0;
++			waitedUs = 0;
++			nextSegment = 0;
++			stopReadAhead = false;
++			try {
++				readAhead = std::thread(&GDCartridge::readAheadLoop, this);
++			} catch (const std::system_error& e) {
++				WARN_LOG(NAOMI, "GD-ROM: no thread to read ahead (%s): read as the game asks", e.what());
++			}
+ 		}
+ 
+ 		if (!dimm_data)
+@@ -612,25 +772,86 @@ void GDCartridge::device_start(LoadProgress *progress, std::vector<u8> *digest)
+ 	}
+ }
+ 
++// Called with discMutex held
++void GDCartridge::loadSegment(u32 segment)
++{
++	DEBUG_LOG(NAOMI, "Loading segment %d", segment);
++	// load data
++	read_gdrom(gdrom.get(), file_start + (segment * SEGMENT_SIZE) / 2048,
++			dimm_data + segment * SEGMENT_SIZE,
++			SEGMENT_SIZE / 2048,
++			nullptr);
++	// decrypt loaded data
++	u64 *pData = (u64 *)(dimm_data + segment * SEGMENT_SIZE);
++	for (u32 i = 0; i < SEGMENT_SIZE; i += 8, pData++)
++		*pData = des_encrypt_decrypt<true>(*pData, des_subkeys);
++	loadedSegments[segment].store(true, std::memory_order_release);
++}
++
+ void GDCartridge::loadSegments(u32 offset, u32 size)
+ {
+ 	const u32 lastSegment = (offset + size - 1) / SEGMENT_SIZE;
+ 	for (u32 segment = offset / SEGMENT_SIZE; segment <= lastSegment; segment++)
+ 	{
+-		if (loadedSegments[segment])
++		if (loadedSegments[segment].load(std::memory_order_acquire))
+ 			continue;
+-		DEBUG_LOG(NAOMI, "Loading segment %d", segment);
+-		// load data
+-		read_gdrom(gdrom.get(), file_start + (segment * SEGMENT_SIZE) / 2048,
+-				dimm_data + segment * SEGMENT_SIZE,
+-				SEGMENT_SIZE / 2048,
+-				nullptr);
+-		// decrypt loaded data
+-		u64 *pData = (u64 *)(dimm_data + segment * SEGMENT_SIZE);
+-		for (u32 i = 0; i < SEGMENT_SIZE; i += 8, pData++)
+-			*pData = des_encrypt_decrypt<true>(*pData, des_subkeys);
+-		loadedSegments[segment] = true;
++		const auto start = std::chrono::steady_clock::now();
++		nextSegment = segment + 1;
++		gameWaiting++;	// the thread lets go of the disc after the piece it's at
++		{
++			std::lock_guard<std::mutex> lock(discMutex);
++			if (!loadedSegments[segment].load(std::memory_order_relaxed))
++				loadSegment(segment);
++			gameWaiting--;
++			waits++;
++			waitedUs += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
++		}
++		discFree.notify_one();
++	}
++}
++
++// The whole disc into memory, from where the game last had to wait onwards, then round to what's before it
++void GDCartridge::readAheadLoop()
++{
++	ThreadName _("GD-ROM read");
++	const auto start = std::chrono::steady_clock::now();
++	std::unique_lock<std::mutex> lock(discMutex);
++	u32 from = nextSegment;
++	u32 segment = from;
++	for (u32 left = fileSegments; left > 0; left--, segment++)
++	{
++		discFree.wait(lock, [this] { return gameWaiting == 0 || stopReadAhead; });
++		if (stopReadAhead)
++			return;
++		if (nextSegment != from)
++		{
++			from = segment = nextSegment;
++			left = fileSegments;
++		}
++		if (segment >= fileSegments)
++			segment = 0;
++		if (loadedSegments[segment].load(std::memory_order_relaxed))
++			continue;
++		loadSegment(segment);
++		lock.unlock();	// the game's turn, if it's waiting
++		lock.lock();
++	}
++	NOTICE_LOG(NAOMI, "GD-ROM: all %d MB read in %.1f s; the game waited for %d pieces, %d ms",
++			fileSegments * (SEGMENT_SIZE / 1024) / 1024,
++			std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
++			waits, (int)(waitedUs / 1000));
++}
++
++void GDCartridge::endReadAhead()
++{
++	if (!readAhead.joinable())
++		return;
++	{
++		std::lock_guard<std::mutex> lock(discMutex);
++		stopReadAhead = true;
+ 	}
++	discFree.notify_one();
++	readAhead.join();
+ }
+ 
+ void GDCartridge::device_reset()
+@@ -646,6 +867,7 @@ void *GDCartridge::GetDmaPtr(u32 &size)
+ 	}
+ 	dimm_cur_address = DmaOffset & (dimm_data_size-1);
+ 	size = std::min(size, dimm_data_size - dimm_cur_address);
++	bootRead(size, true);
+ 	loadSegments(dimm_cur_address, size);
+ 	return dimm_data + dimm_cur_address;
+ }
+@@ -659,6 +881,7 @@ bool GDCartridge::Read(u32 offset, u32 size, void *dst)
+ 	}
+ 	u32 addr = offset & (dimm_data_size - 1);
+ 	size = std::min(size, dimm_data_size - addr);
++	bootRead(size, false);
+ 	loadSegments(addr, size);
+ 	memcpy(dst, &dimm_data[addr], size);
+ 	return true;
+@@ -673,6 +896,9 @@ GDCartridge::GDCartridge(u32 size) : NaomiCartridge(size)
+ 
+ GDCartridge::~GDCartridge()
+ {
++	endReadAhead();
++	bootPhase = BootOver;
++	skipScreen = false;
+ 	free(dimm_data);
+ 	sh4_sched_unregister(schedId);
+ }
+@@ -851,6 +1077,8 @@ void GDCartridge::Serialize(Serializer &ser) const
+ void GDCartridge::Deserialize(Deserializer &deser)
+ {
+ 	NaomiCartridge::Deserialize(deser);
++	skipScreen = false;
++	bootPhase = BootOver;	// a saved state is a game already started
+ 	if (deser.version() >= Deserializer::V53)
+ 	{
+ 		deser >> dimm_command;
+diff --git a/core/hw/naomi/gdcartridge.h b/core/hw/naomi/gdcartridge.h
+index a220fd7..f45eb5a 100644
+--- a/core/hw/naomi/gdcartridge.h
++++ b/core/hw/naomi/gdcartridge.h
+@@ -12,6 +12,19 @@
+ #pragma once
+ #include "naomi_cart.h"
+ #include "imgread/common.h"
++#include <atomic>
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++#include <thread>
++
++// NaomiStation: the machine's own start-up with a GD-ROM (the BIOS, then the game's first loading), which the app runs
++// as fast as it can: a frame of it done, with sound in it or not; and whether it's still going on
++void gdBootFrame(bool sound);
++bool gdBooting();
++// Start to be pressed for the player in this frame: Ikaruga's screen for setting the cabinet's brightness, which waits
++// five minutes for it at each start
++bool gdPressStart();
+ 
+ class GDCartridge: public NaomiCartridge
+ {
+@@ -70,13 +83,26 @@ protected:
+ 	static constexpr u16 DIMM_STATUS = 0x111;
+ 	int schedId;
+ 
++	void loadSegments(u32 offset, u32 size);
++
+ private:
+ 	const char *gdrom_name = nullptr;
+ 	const char *gdrom_parent_name = nullptr;
+ 
+ 	u32 dimm_cur_address = 0;
+ 
+-	std::vector<bool> loadedSegments;
++	// NaomiStation: a thread reads and decrypts the whole disc ahead of the game, which otherwise waits for each piece
++	// as it asks for it. discMutex: the disc, and dimm_data where it isn't loaded yet
++	std::unique_ptr<std::atomic<bool>[]> loadedSegments;
++	u32 fileSegments = 0;	// those the disc's file fills
++	std::thread readAhead;
++	std::mutex discMutex;
++	std::condition_variable discFree;
++	std::atomic<int> gameWaiting { 0 };
++	std::atomic<u32> nextSegment { 0 };	// where the game is
++	std::atomic<bool> stopReadAhead { false };
++	u32 waits = 0;			// pieces the game had to wait for
++	u64 waitedUs = 0;
+ 	static constexpr u32 SEGMENT_SIZE = 16_KB;
+ 	std::unique_ptr<Disc> gdrom;
+ 	u32 file_start = 0;
+@@ -86,6 +112,8 @@ private:
+ 	void device_reset();
+ 
+ 	void read_gdrom(Disc *gdrom, u32 sector, u8* dst, u32 count = 1, LoadProgress *progress = nullptr);
+-	void loadSegments(u32 offset, u32 size);
++	void loadSegment(u32 segment);
++	void readAheadLoop();
++	void endReadAhead();
+ 	void systemCmd(int cmd);
+ };
+diff --git a/core/hw/naomi/multiboard.cpp b/core/hw/naomi/multiboard.cpp
+index 4b6b751..7f4b1b1 100644
+--- a/core/hw/naomi/multiboard.cpp
++++ b/core/hw/naomi/multiboard.cpp
+@@ -42,6 +42,7 @@
+ using namespace i18n;
+ 
+ constexpr int BaseSyncCycles = 836208;	// 4 times per frame
++constexpr int F355SyncCycles = 100000;	// every half millisecond: F355's master waits only one for a slave's answer
+ constexpr u32 G1_BASE = 0x05F7080;
+ constexpr u32 G2_BASE = 0x1010000;
+ 
+@@ -190,7 +191,9 @@ public:
+ 	{
+ 		pthread_mutexattr_t mattr;
+ 		pthread_mutexattr_init(&mattr);
++#ifndef LIBRETRO // (NaomiStation: the boards are threads of one process)
+ 		pthread_mutexattr_setpshared(&mattr, PTHREAD_PROCESS_SHARED);
++#endif
+ 		pthread_mutex_init(&mutex, &mattr);
+ 		pthread_mutexattr_destroy(&mattr);
+ 	}
+@@ -224,7 +227,9 @@ public:
+ 	{
+ 		pthread_condattr_t cvattr;
+ 		pthread_condattr_init(&cvattr);
++#ifndef LIBRETRO
+ 		pthread_condattr_setpshared(&cvattr, PTHREAD_PROCESS_SHARED);
++#endif
+ 		pthread_cond_init(&cond, &cvattr);
+ 		pthread_condattr_destroy(&cvattr);
+ 	}
+@@ -279,13 +284,57 @@ struct SharedMemory
+ 	std::atomic<u16> status;
+ 	IpcMutex mutex;
+ 	IpcConditionVariable cond;
+-	std::atomic<bool> boardReady[4];
+-	std::atomic<bool> boardSynced[4];
+ 	std::atomic<bool> exit;
++	std::atomic<u32> flips;	// the master's bank switches
++	int expected = 0;		// boards that meet (0: the slaves aren't started yet)
++	int arrived = 0;
++	u32 meeting = 0;
++	std::atomic<int> framesRunning; // NaomiStation: retro_run()s in progress, of any board
+ 	u16 data[MEM_SIZE];
+ 	PipeData<std::pair<u16, bool>, 16> keyboardEvents;
++	char gameId[64]; // NaomiStation: the master's, for its slaves (naomi_cart_LoadRom)
+ };
+ 
++#ifdef LIBRETRO
++// NaomiStation: the boards are copies of the core in one process; the app gives each the same block of memory and
++// tells it which board it is (flycast_multiboard_setup, libretro.cpp)
++static void *(*multiboardShared)(size_t size);
++static int multiboardBoardId;
++
++void multiboardSetup(void *(*shared)(size_t size), int boardId)
++{
++	multiboardShared = shared;
++	multiboardBoardId = boardId;
++}
++
++// The boards go on without waiting for each other, so the app can stop them one by one
++void multiboardStop()
++{
++	SharedMemory *mem = multiboardShared ? (SharedMemory *)multiboardShared(sizeof(SharedMemory)) : nullptr;
++	if (mem == nullptr)
++		return;
++	{
++		std::unique_lock<IpcMutex> lock(mem->mutex);
++		mem->exit = true;
++	}
++	mem->cond.notify_all();
++}
++
++// Around each board's retro_run(): the time a board may wait for the others only counts while frames are run
++void multiboardFrame(bool running)
++{
++	SharedMemory *mem = multiboardShared ? (SharedMemory *)multiboardShared(sizeof(SharedMemory)) : nullptr;
++	if (mem != nullptr)
++		mem->framesRunning += running ? 1 : -1;
++}
++
++std::string multiboardMasterGameId()
++{
++	SharedMemory *mem = multiboardShared ? (SharedMemory *)multiboardShared(sizeof(SharedMemory)) : nullptr;
++	return mem ? std::string(mem->gameId) : std::string();
++}
++#endif
++
+ template<typename T, size_t SIZE>
+ struct Pipe
+ {
+@@ -346,8 +395,16 @@ Multiboard::Multiboard()
+ 	Instance = this;
+ 	sharedMem = nullptr;
+ 
++#ifdef LIBRETRO
++	boardId = multiboardBoardId;
++	if (multiboardShared != nullptr)
++		sharedMem = (SharedMemory *)multiboardShared(sizeof(SharedMemory));
++	NOTICE_LOG(NAOMI, "Multiboard: board %d, shared memory %p", boardId, sharedMem);
++#else
+ 	boardId = config::loadInt("naomi", "BoardId");
+-#ifdef _WIN32
++#endif
++#if defined(LIBRETRO)
++#elif defined(_WIN32)
+ 	const char *FileName = "Local\\naomi_multiboard_mem";
+ 	if (isMaster())
+ 		mapFile = CreateFileMapping(
+@@ -402,11 +459,10 @@ Multiboard::Multiboard()
+ 	if (isMaster())
+ 	{
+ 		new (sharedMem) SharedMemory();
+-		sharedMem->boardReady[1] = sharedMem->boardReady[2] = sharedMem->boardReady[3] = true;
+-		sharedMem->boardSynced[1] = sharedMem->boardSynced[2] = sharedMem->boardSynced[3] = true;
++		strncpy(sharedMem->gameId, settings.content.gameId.c_str(), sizeof(sharedMem->gameId) - 1);
+ 	}
+ 	if (settings.content.gameId.substr(0, 4) == "F355")
+-		syncCycles = BaseSyncCycles / 2;
++		syncCycles = F355SyncCycles;
+ 	else
+ 		syncCycles = BaseSyncCycles;
+ 	schedId = sh4_sched_register(0, schedCallback, this);
+@@ -414,6 +470,10 @@ Multiboard::Multiboard()
+ 	keyboard = std::make_unique<MultiKeyboard>(sharedMem->keyboardEvents);
+ }
+ 
++bool Multiboard::isF355() const {
++	return !strncmp(sharedMem->gameId, "F355", 4);
++}
++
+ int Multiboard::schedCallback(int tag, int cycles, int jitter, void *arg)
+ {
+ 	Multiboard *multiboard = (Multiboard *)arg;
+@@ -431,8 +491,18 @@ void Multiboard::startSlave()
+ 	else
+ 		slaves = 1;
+ 	boardCount = slaves + 1;
+-	for (int i = 0; i < boardCount; i++)
+-		sharedMem->boardReady[i] = false;
++#ifdef LIBRETRO
++	// NaomiStation: the app started the slave (a second copy of the core) as it loaded the game; the master's game ID
++	// (known now, not yet when this was made) tells the slave how often the boards meet (syncWait)
++	strncpy(sharedMem->gameId, settings.content.gameId.c_str(), sizeof(sharedMem->gameId) - 1);
++	NOTICE_LOG(NAOMI, "Multiboard: %d slave board(s), game %s", slaves, sharedMem->gameId);
++	{
++		std::unique_lock<IpcMutex> lock(sharedMem->mutex);
++		sharedMem->expected = boardCount;
++	}
++	slaveStarted = true;
++	return;
++#endif
+ 
+ 	bool derby = settings.content.gameId.substr(0, 6) == " DERBY";
+ 	int x = config::loadInt("window", "left", (1920 - 640) / 2);
+@@ -497,7 +567,13 @@ void Multiboard::startSlave()
+ 			"-config", title.c_str(),
+ 			romPath.c_str()
+ 		};
++#ifndef LIBRETRO
+ 		os_RunInstance(std::size(args), args);
++#endif
++	}
++	{
++		std::unique_lock<IpcMutex> lock(sharedMem->mutex);
++		sharedMem->expected = boardCount;
+ 	}
+ 	slaveStarted = true;
+ }
+@@ -506,65 +582,67 @@ void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed);
+ 
+ void Multiboard::syncWait()
+ {
++#ifdef LIBRETRO
++	// NaomiStation: every board meets the others as often: the master's game is known only once it has loaded
++	if (syncCycles == BaseSyncCycles && isF355())
++	{
++		syncCycles = F355SyncCycles;
++		NOTICE_LOG(NAOMI, "[%d] Multiboard: the master's game is %s", boardId, sharedMem->gameId);
++	}
++#endif
+ 	if (isMaster() && !slaveStarted) {
+ 		startSlave();
+ 		return;
+ 	}
+ 
++	// All the boards arrive before any goes on: counted by meeting, so none can take one meeting for the next
+ 	{
+ 		std::unique_lock<IpcMutex> lock(sharedMem->mutex);
+-		sharedMem->boardReady[boardId] = true;
+-		sharedMem->boardSynced[boardId] = false;
+-		sharedMem->cond.notify_all();
+-	}
+-	do {
+-		if (isSlave() && sharedMem->exit) {
+-			NOTICE_LOG(NAOMI, "Slave exiting");
+-			throw FlycastException("Slave exit");
++		const u32 meeting = sharedMem->meeting;
++		if (++sharedMem->arrived >= sharedMem->expected && sharedMem->expected > 0)
++		{
++			sharedMem->arrived = 0;
++			sharedMem->meeting++;
++			sharedMem->cond.notify_all();
+ 		}
++		int waits = 0;
++		while (sharedMem->meeting == meeting)
+ 		{
+-			std::unique_lock<IpcMutex> lock(sharedMem->mutex);
+-			bool allReady = true;
+-			for (const auto& ready : sharedMem->boardReady)
+-				if (!ready) {
+-					allReady = false;
+-					break;
+-				}
+-			if (allReady) {
+-				sharedMem->boardSynced[boardId] = true;
+-				sharedMem->cond.notify_all();
+-				break;
++			if (sharedMem->exit)
++			{
++				sharedMem->arrived--;
++#ifdef LIBRETRO
++				return; // the app stops the boards one by one (multiboardStop)
++#else
++				if (isMaster())
++					return;
++				NOTICE_LOG(NAOMI, "Slave exiting");
++				throw FlycastException("Slave exit");
++#endif
+ 			}
+-			if (sharedMem->cond.wait_for(lock, std::chrono::seconds(5)) ==  std::cv_status::timeout) {
+-				ERROR_LOG(NAOMI, "Time out waiting for multiboard vsync. Slave %d", isSlave());
++			if (sharedMem->cond.wait_for(lock, std::chrono::seconds(1)) == std::cv_status::no_timeout)
++				continue;
++#ifdef LIBRETRO
++			// The app runs none of the boards' frames (its menu is open, a game is loading): they wait as long
++			if (sharedMem->framesRunning == 0)
++				waits = 0;
++			else
++#endif
++			if (++waits == 5 && sharedMem->meeting == meeting)
++			{
++				ERROR_LOG(NAOMI, "[%d] Time out waiting for the other boards", boardId);
++				sharedMem->arrived--;
++#ifdef LIBRETRO
++				// a board has stopped: the others go on without it, so the app stays in the player's hands
++				sharedMem->exit = true;
++				sharedMem->cond.notify_all();
++#endif
+ 				return;
+ 			}
+ 		}
+-	} while (true);
++	}
+ 	if (isMaster())
+ 	{
+-		do {
+-			{
+-				std::unique_lock<IpcMutex> lock(sharedMem->mutex);
+-
+-				bool allSynced = true;
+-				for (const auto& synced : sharedMem->boardSynced)
+-					if (!synced) {
+-						allSynced = false;
+-						break;
+-					}
+-				if (allSynced)
+-				{
+-					for (int i = 0; i < boardCount; i++)
+-						sharedMem->boardReady[i] = false;
+-					break;
+-				}
+-				if (sharedMem->cond.wait_for(lock, std::chrono::seconds(5)) ==  std::cv_status::timeout) {
+-					ERROR_LOG(NAOMI, "Time out waiting for multiboard vsync");
+-					break;
+-				}
+-			}
+-		} while (true);
+ 		// Receive keyboard events and pipe them back to SDL. Must be done on the main/ui thread
+ 		if (keyboard != nullptr)
+ 		{
+@@ -603,14 +681,21 @@ Multiboard::~Multiboard()
+ 	if (schedId != -1)
+ 		sh4_sched_unregister(schedId);
+ 
++#ifdef LIBRETRO
++	// NaomiStation: only the master's end ends the slaves (a slave's own reset makes its board again)
++	if (sharedMem != nullptr && isMaster())
++#else
+ 	if (sharedMem != nullptr)
++#endif
+ 	{
+ 		sharedMem->exit = true;
+ 		sharedMem->cond.notify_all();
+ 		if (isMaster())
+ 			sharedMem->~SharedMemory();
+ 	}
+-#ifdef _WIN32
++#if defined(LIBRETRO)
++	// (the app's memory, kept)
++#elif defined(_WIN32)
+ 	if (sharedMem != nullptr)
+ 		UnmapViewOfFile(sharedMem);
+ 	if (mapFile != NULL)
+@@ -685,6 +770,7 @@ bool Multiboard::writeG1(u32 addr, u32 data, u32 size)
+ 	{
+ 	case NAOMI_MBOARD_OFFSET_addr:
+ 		offset = data;
++		seenFlips = sharedMem->flips;
+ 		return true;
+ 
+ 	case NAOMI_MBOARD_DATA_addr:
+@@ -727,7 +813,12 @@ bool Multiboard::writeG1(u32 addr, u32 data, u32 size)
+ 				asic_CancelInterrupt(holly_GDROM_CMD);
+ 				break;
+ 			case 4: // board ready
+-				sharedMem->status.fetch_or(0x10 << boardId);
++				// F355's boards take no interrupt: a waiting slave writes this, looks for the master's order, and starts
++				// over until there is one. Each slave runs up to a sync period away from the master, so it can write
++				// this once more after the master's switch, before it has looked at the new bank; the master would take
++				// it for the end of the work it has just given, and stop ("servant failed to set ready flag").
++				if (seenFlips == sharedMem->flips || !isF355())
++					sharedMem->status.fetch_or(0x10 << boardId);
+ 				break;
+ 			default:
+ 				break;
+@@ -803,6 +894,8 @@ void Multiboard::writeG2Ext(u32 addr, u32 data, u32 size)
+ 		DEBUG_LOG(NAOMI, "[%d] G2_STATUS write %x", boardId, data);
+ 		if (isMaster()) {
+ 			verify(size == 2);
++			if ((sharedMem->status ^ data) & 1)
++				sharedMem->flips++;
+ 			sharedMem->status = data;
+ 		}
+ 		break;
+@@ -858,6 +951,7 @@ bool Multiboard::dmaStart()
+ 		return false;
+ 
+ 	DEBUG_LOG(NAOMI, "Multiboard DMA start offset %x addr %08X len %d", dmaOffset, SB_GDSTAR, SB_GDLEN);
++	seenFlips = sharedMem->flips;
+ 	verify(1 == SB_GDDIR);
+ 	u32 start = SB_GDSTAR & 0x1FFFFFE0;
+ 	u32 len = (SB_GDLEN + 31) & ~31;
+diff --git a/core/hw/naomi/multiboard.h b/core/hw/naomi/multiboard.h
+index 5c3b3d6..e91e956 100644
+--- a/core/hw/naomi/multiboard.h
++++ b/core/hw/naomi/multiboard.h
+@@ -19,6 +19,7 @@
+ #pragma once
+ #include "types.h"
+ #include <memory>
++#include <string>
+ 
+ #ifdef NAOMI_MULTIBOARD
+ #ifdef _WIN32
+@@ -49,6 +50,7 @@ public:
+ private:
+ 	bool isMaster() const { return boardId == 0; }
+ 	bool isSlave() const { return boardId != 0; }
++	bool isF355() const;
+ 	void startSlave();
+ 	static int schedCallback(int tag, int cycles, int jitter, void *arg);
+ 
+@@ -66,11 +68,19 @@ private:
+ 	int schedId;
+ 	int syncCycles;
+ 	u16 g2status = 0;
++	u32 seenFlips = 0; // the master's bank switches when this slave last looked at the shared memory
+ 	u16 dmaOffset = 0;
+ 	std::unique_ptr<struct MultiKeyboard> keyboard;
+ 	static Multiboard *Instance;
+ };
+ 
++#ifdef LIBRETRO
++void multiboardSetup(void *(*shared)(size_t size), int boardId);
++void multiboardStop();
++void multiboardFrame(bool running);
++std::string multiboardMasterGameId();
++#endif
++
+ #else // !NAOMI_MULTIBOARD
+ 
+ class Multiboard
+diff --git a/core/hw/naomi/naomi.cpp b/core/hw/naomi/naomi.cpp
+index 45005d7..4de61c7 100644
+--- a/core/hw/naomi/naomi.cpp
++++ b/core/hw/naomi/naomi.cpp
+@@ -234,6 +234,12 @@ const u8 *getGameSerialId()
+ 	return romSerialId.getProtectedData();
+ }
+ 
++// NaomiStation (libretro.cpp, retro_unload_game)
++void naomi_multiboardEnd()
++{
++	multiboard.reset();
++}
++
+ void naomi_reg_Term()
+ {
+ 	multiboard.reset();
+diff --git a/core/hw/naomi/naomi.h b/core/hw/naomi/naomi.h
+index b848e8a..cdcb8d1 100644
+--- a/core/hw/naomi/naomi.h
++++ b/core/hw/naomi/naomi.h
+@@ -6,6 +6,7 @@
+ 
+ void naomi_reg_Init();
+ void naomi_reg_Term();
++void naomi_multiboardEnd();
+ void naomi_reg_Reset(bool hard);
+ void naomi_Serialize(Serializer& ser);
+ void naomi_Deserialize(Deserializer& deser);
+diff --git a/core/hw/naomi/naomi_cart.cpp b/core/hw/naomi/naomi_cart.cpp
+index 85fda83..cb037c0 100644
+--- a/core/hw/naomi/naomi_cart.cpp
++++ b/core/hw/naomi/naomi_cart.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include <memory>
+ #include "naomi_cart.h"
++#include "multiboard.h"
+ #include "naomi_regs.h"
+ #include "naomi.h"
+ #include "decrypt.h"
+@@ -622,6 +623,9 @@ void naomi_cart_LoadRom(const std::string& path, const std::string& fileName, Lo
+ 			CurrentCartridge = new NaomiCartridge(0);
+ #ifndef LIBRETRO
+ 			settings.content.gameId = config::loadStr("naomi", "gameId", "");
++#elif defined(NAOMI_MULTIBOARD)
++			// NaomiStation: the master's, from the boards' shared memory (multiboard.cpp)
++			settings.content.gameId = multiboardMasterGameId() + "-SLAVE";
+ #endif
+ 			return;
+ 		}
+@@ -720,7 +724,7 @@ void naomi_cart_LoadRom(const std::string& path, const std::string& fileName, Lo
+ 		}
+ 		Naomi_setDmaDelay();
+ 
+-#ifdef NAOMI_MULTIBOARD
++#if defined(NAOMI_MULTIBOARD) && !defined(LIBRETRO)
+ 		// Not a multiboard game but needs the same desktop environment
+ 		if (gameId == "SEGA DRIVING SIMULATOR")
+ 		{
+diff --git a/core/hw/naomi/naomi_flashrom.cpp b/core/hw/naomi/naomi_flashrom.cpp
+index e41336b..89a3200 100644
+--- a/core/hw/naomi/naomi_flashrom.cpp
++++ b/core/hw/naomi/naomi_flashrom.cpp
+@@ -136,6 +136,82 @@ void write_naomi_eeprom(u32 offset, u8 value)
+ 		WARN_LOG(NAOMI, "EEPROM record doesn't exist or is too short");
+ }
+ 
++#ifdef LIBRETRO
++// NaomiStation: a linked game's own record, as the game itself makes it with its default settings, where there is none
++// yet: it only makes it as it runs (Virtual-On not before its test menu), too late for its link setting to be read at the start
++
++// Spikers Battle's own backup memory, its ranking included, as the game makes it: where there is none, the game puts all
++// its settings back to the defaults as it starts, its link setting too
++static void spikers_backup_record()
++{
++	static const char names[][4] = { "MA2", "IZA", "432", "SAT", "SHO", "HGA", "ONG", "MTR", "OSM", "YAU" };
++	constexpr u32 size = 0xc6c;
++	u8 *flash = nvmem::getFlashData();
++	if (nvmem::readFlash(0x200, 4) != 0 || 0x218 + size * 2 > settings.platform.flash_size)
++		return;
++	u8 *record = &flash[0x218];
++	memset(record, 0, size);
++	memcpy(record, "BCZ0", 4);
++	for (int i = 0; i < 20; i++)
++	{
++		u8 *entry = &record[0x268 + i * 8];
++		const int score = i < 10 ? 10000 - 500 * i : 500 * (i - 10) - 10000;
++		memcpy(entry, names[i % 10], 3);
++		entry[3] = i % 10 % 8;
++		memcpy(&entry[4], &score, 4);
++	}
++	memcpy(record + size, record, size);
++	// (the BIOS's own part, empty: it clears the whole memory if that isn't right)
++	flash[8] = flash[0x100] = 0xb5;
++	flash[9] = flash[0x101] = 0x33;
++	const u16 crc = eeprom_crc(record, size);
++	for (u32 header : { 0x1f8, 0x208 })
++	{
++		memset(&flash[header], 0, 16);
++		memcpy(&flash[header], &crc, 2);
++		memcpy(&flash[header + 4], &size, 4);
++		memcpy(&flash[header + 8], &size, 4);
++	}
++}
++
++void naomi_eeprom_link_record()
++{
++	// (its "Forcedly go versus" on, off by default: the two players fight each other without being asked first)
++	static const u8 vonot[] = {
++		0x66, 0x05, 0x4f, 0x56, 0x06, 0x00, 0x08, 0x00, 0x02, 0x02, 0x02, 0x00, 0x00, 0x01,
++		0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0x01, 0x00
++	};
++	static const u8 slashout[] = { 0x42, 0x43, 0x45, 0x30, 0x00, 0x02, 0x00, 0x00 };
++	static const u8 spikers[] = {
++		0x42, 0x43, 0x5a, 0x30, 0x00, 0x02, 0x02, 0x02, 0x00, 0x00, 0xc0, 0x12, 0x2c, 0x01, 0x01, 0x00
++	};
++	const u8 *record;
++	u8 size;
++	if (settings.content.gameId == "VIRTUAL-ON ORATORIO TANGRAM") {
++		record = vonot;
++		size = sizeof(vonot);
++	}
++	else if (settings.content.gameId == "SLASHOUT JAPAN VERSION") {
++		record = slashout;
++		size = sizeof(slashout);
++	}
++	else if (settings.content.gameId == "SPIKERS BATTLE JAPAN VERSION") {
++		spikers_backup_record();
++		record = spikers;
++		size = sizeof(spikers);
++	}
++	else
++		return;
++	if (EEPROM == nullptr || EEPROM[39] != 0)
++		return;
++	NOTICE_LOG(NAOMI, "Link: the game's default settings made");
++	EEPROM[38] = EEPROM[42] = size;
++	EEPROM[39] = EEPROM[43] = size;
++	for (u32 i = 0; i < size; i++)
++		write_naomi_eeprom(44 + i, record[i]);
++}
++#endif
++
+ u8 read_naomi_eeprom(u32 offset)
+ {
+ 	return EEPROM[offset & 127];
+@@ -238,6 +314,13 @@ void configure_naomi_eeprom(const RomBootID *bootId)
+ 			}
+ 		}
+ 	}
++	// NaomiStation: Samba de Amigo names no cabinet, and as a 1-player one it ignores player 2's Start
++	else if (bootId->cabinet == 0 && !strncmp(bootId->gameTitle[0], "SAMBA DE AMIGO", 14)
++			&& read_naomi_eeprom(8) >> 4 == 0)
++	{
++		NOTICE_LOG(NAOMI, "EEPROM: 2-player cabinet");
++		write_naomi_eeprom(8, 0x10 | (read_naomi_eeprom(8) & 1));
++	}
+ 	// Region
+ 	if (bootId->country != 0 && (bootId->country & (1 << config::Region)) == 0)
+ 	{
+diff --git a/core/hw/naomi/naomi_flashrom.h b/core/hw/naomi/naomi_flashrom.h
+index e5e2618..a3af350 100644
+--- a/core/hw/naomi/naomi_flashrom.h
++++ b/core/hw/naomi/naomi_flashrom.h
+@@ -24,6 +24,7 @@
+ 
+ void write_naomi_flash(u32 addr, u8 value);
+ u8 read_naomi_eeprom(u32 offset);
++void naomi_eeprom_link_record();
+ void write_naomi_eeprom(u32 offset, u8 value);
+ void configure_naomi_eeprom(const RomBootID *bootId);
+ void configure_maxspeed_flash(bool enableNetwork, bool master);
+diff --git a/core/hw/naomi/naomi_m3comm.cpp b/core/hw/naomi/naomi_m3comm.cpp
+index 61c66ba..703ff44 100644
+--- a/core/hw/naomi/naomi_m3comm.cpp
++++ b/core/hw/naomi/naomi_m3comm.cpp
+@@ -68,6 +68,10 @@ static void vblankCallback(Event event, void *param) {
+ void NaomiM3Comm::closeNetwork()
+ {
+ 	EventManager::unlisten(Event::VBlank, vblankCallback, this);
++#ifdef LIBRETRO
++	if (naomiLinkNode() >= 0 && slot_count != 0)
++		naomiLinkConnect(false);
++#endif
+ 	naomiNetwork.shutdown();
+ 
+ 	comm_ctrl = 0xC000;
+@@ -79,12 +83,32 @@ void NaomiM3Comm::closeNetwork()
+ 	packet_number = 0;
+ 	slot_count = 0;
+ 	slot_id = 0;
++	linkWaiting = false;
++	memset(own_sent, 0, sizeof(own_sent));
+ }
+ 
+ void NaomiM3Comm::connectNetwork()
+ {
+-	os_notify(i18n::T("Network started"), 5000);
+ 	packet_number = 0;
++#ifdef LIBRETRO
++	if (naomiLinkNode() >= 0)
++	{
++		// (the board may be reset again without its network being closed)
++		EventManager::unlisten(Event::VBlank, vblankCallback, this);
++		slot_count = 2;
++		slot_id = naomiLinkNode();
++		naomiLinkConnect(true);
++		// As the real ring, it comes up once both cabinets are on it (vblank): each game checks the other's ID from
++		// then on, and gives up after a while. One that starts long before the other (SlashOut's second cabinet) would
++		// be through with it, and try again when the other has gone on. (F355 Challenge waits by itself.)
++		linkWaiting = !settings.naomi.multiboard && !naomiLinkPeerUp();
++		if (!linkWaiting)
++			connectedState();
++		EventManager::listen(Event::VBlank, vblankCallback, this);
++		return;
++	}
++#endif
++	os_notify(i18n::T("Network started"), 5000);
+ 	slot_count = naomiNetwork.getSlotCount();
+ 	slot_id = naomiNetwork.getSlotId();
+ 	if (slot_count >= 2)
+@@ -102,11 +126,25 @@ bool NaomiM3Comm::receiveNetwork()
+ 	std::unique_ptr<u8[]> buf = std::make_unique<u8[]>(packet_size);
+ 
+ 	u16 packetNumber;
++#ifdef LIBRETRO
++	if (naomiLinkNode() >= 0) {
++		if (!naomiLinkReceive(buf.get(), packet_size, &packetNumber))
++			return false;
++	}
++	else
++#endif
+ 	if (!naomiNetwork.receive(buf.get(), packet_size, &packetNumber))
+ 		return false;
+ 
+ 	*(u16*)&comm_ram[6] = swap16(packetNumber);
+ 	memcpy(&comm_ram[0x100 + slot_size], buf.get(), packet_size);
++#ifdef LIBRETRO
++	// Spawn runs the same match on each cabinet from what all have sent, its own data too, read back from the ring. That
++	// has to be as old as the other cabinet's, or each takes the two in another order: they'd draw different stages and
++	// play on apart. (Passed on once a frame, as below, its own is a frame older.)
++	if (naomiLinkNode() >= 0 && settings.content.gameId == "SPAWN JAPAN" && slot_size <= sizeof(own_sent))
++		memcpy(&comm_ram[0x100 + slot_size * slot_count], own_sent, slot_size);
++#endif
+ 
+ 	return true;
+ }
+@@ -114,6 +152,14 @@ bool NaomiM3Comm::receiveNetwork()
+ void NaomiM3Comm::sendNetwork()
+ {
+ 	const u32 packet_size = swap16(*(u16*)&m68k_ram[0x204]) * slot_count;
++#ifdef LIBRETRO
++	if (naomiLinkNode() >= 0)
++	{
++		memcpy(own_sent, &comm_ram[0x100], sizeof(own_sent));
++		naomiLinkSend(&comm_ram[0x100], packet_size, packet_number);
++	}
++	else
++#endif
+ 	naomiNetwork.send(&comm_ram[0x100], packet_size, packet_number);
+ 	packet_number++;
+ }
+@@ -283,9 +329,26 @@ bool NaomiM3Comm::DmaStart(u32 addr, u32 data)
+ 
+ void NaomiM3Comm::vblank()
+ {
++#ifdef LIBRETRO
++	if (linkWaiting && naomiLinkPeerUp())
++	{
++		linkWaiting = false;
++		connectedState();
++	}
++#endif
+ 	if ((comm_ctrl & COMM_CTRL_RESET) == 0 || comm_status2 == 0)
+ 		return;
+ 
++#ifdef LIBRETRO
++	// (the wait is naomiLinkReceive's; the first frame has nothing to wait for: neither cabinet has sent yet)
++	if (naomiLinkNode() >= 0)
++	{
++		if (packet_number != 0)
++			receiveNetwork();
++		sendNetwork();
++		return;
++	}
++#endif
+ 	using the_clock = std::chrono::high_resolution_clock;
+ 	the_clock::time_point start = the_clock::now();
+ 	try {
+diff --git a/core/hw/naomi/naomi_m3comm.h b/core/hw/naomi/naomi_m3comm.h
+index d98f1d9..6be6808 100644
+--- a/core/hw/naomi/naomi_m3comm.h
++++ b/core/hw/naomi/naomi_m3comm.h
+@@ -50,4 +50,6 @@ private:
+ 
+ 	int slot_count = 0;
+ 	int slot_id = 0;
++	u8 own_sent[0x400] {};		// NaomiStation: what this cabinet sent last, linked
++	bool linkWaiting = false;	// NaomiStation: for the other linked cabinet's network board to start
+ };
+diff --git a/core/hw/naomi/naomi_roms.cpp b/core/hw/naomi/naomi_roms.cpp
+index 84f00d3..d0ecc47 100644
+--- a/core/hw/naomi/naomi_roms.cpp
++++ b/core/hw/naomi/naomi_roms.cpp
+@@ -3795,6 +3795,45 @@ const Game Games[] =
+ 		nullptr,
+ 		nullptr,
+     },
++    // NaomiStation: the English translation of The Typing of the Dead, a whole set of its own that a patcher makes from
++    // totd. Its changed ROMs keep their names, and are found by them: the CRCs are totd's.
++    {
++        "totde",
++		nullptr,
++        "The Typing of the Dead (English translation)",
++        0x0b000000,
++        0xffffffff, // not populated
++		"naomi",
++        M2,
++        ROT0,
++        {
++            { "epr-23021a.ic22", 0x0000000, 0x0400000, 0x07d21033 },
++
++            { "mpr-23001.ic1",   0x0800000, 0x0800000, 0x2eaab8ed },
++            { "mpr-23002.ic2",   0x1000000, 0x0800000, 0x617edcc7 },
++            { "mpr-23003.ic3",   0x1800000, 0x0800000, 0x37d6d9f8 },
++            { "mpr-23004.ic4",   0x2000000, 0x0800000, 0xe41186f2 },
++            { "mpr-23005.ic5",   0x2800000, 0x0800000, 0x2b8e1fc6 },
++            // IC6 not populated
++            { "mpr-23007.ic7",   0x3800000, 0x0800000, 0xca16cfdf },
++            { "mpr-23008.ic8",   0x4000000, 0x0800000, 0x8c33191c },
++            { "mpr-23009.ic9",   0x4800000, 0x0800000, 0xc982d24d },
++            { "mpr-23010.ic10",  0x5000000, 0x0800000, 0xc6e129b4 },
++            { "mpr-23011.ic11",  0x5800000, 0x0800000, 0x9e6942ff },
++            { "mpr-23012.ic12s", 0x6000000, 0x0800000, 0x20e1ebe8 },
++            // IC13S not populated
++            { "mpr-23014.ic14s", 0x7000000, 0x0800000, 0xc4f95fdb },
++            { "mpr-23015.ic15s", 0x7800000, 0x0800000, 0x5360c49d },
++            { "mpr-23016.ic16s", 0x8000000, 0x0800000, 0xfae2958b },
++            { "mpr-23017.ic17s", 0x8800000, 0x0800000, 0x22337e15 },
++            { "mpr-23018.ic18s", 0x9000000, 0x0800000, 0x5a608e74 },
++            { "mpr-23019.ic19s", 0x9800000, 0x0800000, 0x5cc91cc4 },
++            { "mpr-23020.ic20s", 0xa000000, 0x0800000, 0xb5943007 },
++            // IC21s not populated
++        },
++		nullptr,
++		nullptr,
++    },
+     // The Typing of the Dead
+     {
+         "totdo",
+diff --git a/core/hw/naomi/netdimm.cpp b/core/hw/naomi/netdimm.cpp
+index 128f818..0b153ec 100644
+--- a/core/hw/naomi/netdimm.cpp
++++ b/core/hw/naomi/netdimm.cpp
+@@ -58,7 +58,9 @@ bool NetDimm::Write(u32 offset, u32 size, u32 data)
+ 	if (dimm_data != nullptr)
+ 	{
+ 		u32 addr = offset & (dimm_data_size - 1);
+-		memcpy(&dimm_data[addr], &data, std::min(size, dimm_data_size - addr));
++		size = std::min(size, dimm_data_size - addr);
++		loadSegments(addr, size);	// NaomiStation: from the disc first, which would otherwise be read over it later
++		memcpy(&dimm_data[addr], &data, size);
+ 	}
+ 	return true;
+ }
+diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
+index 09e5e24..59db5fb 100644
+--- a/core/hw/pvr/Renderer_if.cpp
++++ b/core/hw/pvr/Renderer_if.cpp
+@@ -11,9 +11,12 @@
+ #include "hw/sh4/sh4_sched.h"
+ #include "profiler/fc_profiler.h"
+ #include "network/ggpo.h"
++#include "network/naomi_network.h"
+ 
++#include <chrono>
+ #include <mutex>
+ #include <deque>
++#include <thread>
+ 
+ #ifdef LIBRETRO
+ void retro_rend_present();
+@@ -288,12 +291,80 @@ private:
+ 
+ static PvrMessageQueue pvrQueue;
+ 
++#ifdef NAOMI_MULTIBOARD
++// NaomiStation: the boards of a multiboard game (F355 Challenge), or of linked cabinets (Virtual-On, SlashOut), are run
++// one after the other by the app's thread, and their link keeps them in step: while one is waited for, another may be
++// stopped until its own picture is drawn, and holds them all. So whoever waits also does what the others have queued
++// (multiboardIdle: every copy's rend_service), and what a board has shown early counts for its next frame.
++void (*multiboardIdle)();
++static bool rendBusy;		// in rend_single_frame or rend_service
++static int earlyVblanks;
++static bool earlyPresent;
++
++void rend_service()
++{
++	if (rendBusy)
++		return;
++	rendBusy = true;
++	bool more = true;
++	while (more)
++	{
++		vblankSeen = false;
++		presented = false;
++		try {
++			more = pvrQueue.waitAndExecute(0);
++		} catch (const FlycastException& e) {
++			ERROR_LOG(PVR, "rend_service: %s", e.what());
++			more = false;
++		}
++		earlyVblanks += vblankSeen;
++		earlyPresent = earlyPresent || presented;
++	}
++	rendBusy = false;
++}
++
++static bool rendMultiboardFrame(int timeout)
++{
++	using Clock = std::chrono::steady_clock;
++	struct Busy {
++		Busy() { rendBusy = true; }
++		~Busy() { rendBusy = false; }
++	} busy;
++	bool shown = earlyPresent;
++	earlyPresent = false;
++	if (earlyVblanks > 0)
++		earlyVblanks--;
++	else
++	{
++		vblankSeen = false;
++		auto last = Clock::now();
++		while (!vblankSeen)
++		{
++			if (pvrQueue.waitAndExecute(0)) {
++				last = Clock::now();
++				continue;
++			}
++			multiboardIdle();
++			if (Clock::now() - last > std::chrono::milliseconds(timeout))
++				break;
++			std::this_thread::sleep_for(std::chrono::microseconds(200));
++		}
++		shown = shown || presented;
++	}
++	return shown;
++}
++#endif
++
+ bool rend_single_frame(const bool& enabled)
+ {
+ 	FC_PROFILE_SCOPE;
+ 
+ 	const int timeout = SPG_CONTROL.isPAL() ? 23 : 20;
+ 	presented = false;
++#ifdef NAOMI_MULTIBOARD
++	if (config::VblankPacing && (settings.naomi.multiboard || naomiLinkNode() >= 0) && multiboardIdle != nullptr && enabled)
++		return rendMultiboardFrame(timeout);
++#endif
+ 	if (config::VblankPacing)
+ 	{
+ 		// One vblank per call, drawn or not
+@@ -518,6 +589,10 @@ void rend_reset()
+ 	fbAddrHistory[0] = 1;
+ 	fbAddrHistory[1] = 1;
+ 	swapIntervalDetector.reset();
++#ifdef NAOMI_MULTIBOARD
++	earlyVblanks = 0;
++	earlyPresent = false;
++#endif
+ }
+ 
+ void rend_start_render()
+diff --git a/core/hw/pvr/spg.cpp b/core/hw/pvr/spg.cpp
+index bd27b9c..9e1ec1f 100755
+--- a/core/hw/pvr/spg.cpp
++++ b/core/hw/pvr/spg.cpp
+@@ -241,6 +241,14 @@ static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
+ 	return getNextSpgInterrupt();
+ }
+ 
++// NaomiStation: the gun's horizontal position moved by this many pixels (+ right), for a game that expects its beam's
++// count to start elsewhere than the others do. Added after the screen's edges are checked, so all of it can be aimed at.
++static int lightgunShift;
++extern "C" void flycast_lightgun_shift(int pixels)
++{
++	lightgunShift = pixels;
++}
++
+ void read_lightgun_position(int x, int y)
+ {
+ 	static u32 flip;
+@@ -256,7 +264,7 @@ void read_lightgun_position(int x, int y)
+ 		// For some reason returning the same position twice makes it register off screen.
+ 		// Atomiswave Clay Challenge wants more wiggle than others for shots to register.
+ 		lightgun_line ^= (flip >> 1) & 1;
+-		lightgun_hpos = (x + 286) ^ (flip & 1);
++		lightgun_hpos = (x + 286 + lightgunShift) ^ (flip & 1);
+ 		flip++;
+ 	}
+ }
+diff --git a/core/hw/pvr/ta_util.cpp b/core/hw/pvr/ta_util.cpp
+index d9ed2b4..27fabac 100644
+--- a/core/hw/pvr/ta_util.cpp
++++ b/core/hw/pvr/ta_util.cpp
+@@ -19,6 +19,7 @@
+ #include "ta_ctx.h"
+ #include "pvr_mem.h"
+ #include <algorithm>
++#include <cmath>
+ #include <glm/glm.hpp>
+ #include <glm/gtc/type_ptr.hpp>
+ 
+@@ -318,6 +319,58 @@ int getTAContextAddresses(u32 *addresses)
+ 	return count;
+ }
+ 
++// NaomiStation: a quad showing part of a texture (or one that isn't used from 0 to 1 both ways), upscaled. At the
++// native resolution each pixel samples at its middle, half a pixel inside the quad's edges; drawn larger, the outermost
++// pixels sample closer to the edge than that, and bilinear filtering blends in the texels beyond it, which the game never
++// meant to show: single-pixel lines around and between sprites (Touch de Uno's title). So the texture coordinates
++// are moved in by half a native pixel at the edges, or half a texel when that is less (enough to keep the filter inside).
++static void fix_quad_bleeding(const PolyParam& pp, rend_context& ctx)
++{
++	if (pp.count != 4 || pp.tsp.FilterMode == 0)
++		return;
++	Vertex *vtx = &ctx.verts[pp.first];
++	// An upright rectangle facing the camera, its corners in strip order: 0-1 and 2-3 are parallel sides, so are 0-2 and 1-3
++	// (give or take the rounding of a game that computes them)
++	for (int i = 1; i < 4; i++)
++		if (!(std::abs(vtx[i].z - vtx[0].z) <= std::abs(vtx[0].z) * 0.0001f))
++			return;
++	const auto same = [](float a, float b) { return std::abs(a - b) < 0.01f; };
++	const bool rows = same(vtx[0].y, vtx[1].y) && same(vtx[2].y, vtx[3].y) && same(vtx[0].x, vtx[2].x) && same(vtx[1].x, vtx[3].x);
++	const bool columns = same(vtx[0].x, vtx[1].x) && same(vtx[2].x, vtx[3].x) && same(vtx[0].y, vtx[2].y) && same(vtx[1].y, vtx[3].y);
++	if (!rows && !columns)
++		return;
++	const Vertex& origin = vtx[0];
++	const Vertex& alongX = rows ? vtx[1] : vtx[2];
++	const Vertex& alongY = rows ? vtx[2] : vtx[1];
++	const float width = alongX.x - origin.x;
++	const float height = alongY.y - origin.y;
++	// (also false for NaN)
++	if (!(std::abs(width) > 0.01f && std::abs(height) > 0.01f))
++		return;
++	const float texWidth = 8 << pp.tsp.TexU;
++	const float texHeight = 8 << pp.tsp.TexV;
++	// The texture must lie evenly on it
++	if (!(std::abs(vtx[0].u + vtx[3].u - vtx[1].u - vtx[2].u) * texWidth < 0.1f
++			&& std::abs(vtx[0].v + vtx[3].v - vtx[1].v - vtx[2].v) * texHeight < 0.1f))
++		return;
++	// Change of the texture coordinates over the whole width and height
++	const float ux = alongX.u - origin.u, vx = alongX.v - origin.v;
++	const float uy = alongY.u - origin.u, vy = alongY.v - origin.v;
++	// How far to move in, as a part of the width and height
++	const auto inset = [](float pixels, float texels) {
++		return 0.5f / std::max({ 1.f, std::abs(pixels), texels });
++	};
++	const float insetX = inset(width, std::max(std::abs(ux) * texWidth, std::abs(vx) * texHeight));
++	const float insetY = inset(height, std::max(std::abs(uy) * texWidth, std::abs(vy) * texHeight));
++	for (int i = 0; i < 4; i++)
++	{
++		const float x = (i & (rows ? 1 : 2)) ? -insetX : insetX;
++		const float y = (i & (rows ? 2 : 1)) ? -insetY : insetY;
++		vtx[i].u += ux * x + uy * y;
++		vtx[i].v += vx * x + vy * y;
++	}
++}
++
+ void fix_texture_bleeding(const std::vector<PolyParam>& polys, int first, int end, rend_context& ctx)
+ {
+ 	auto pp_end = polys.begin() + end;
+@@ -345,7 +398,10 @@ void fix_texture_bleeding(const std::vector<PolyParam>& polys, int first, int en
+ 				need_fixing = false;
+ 		}
+ 		if (!need_fixing)
++		{
++			fix_quad_bleeding(*pp, ctx);
+ 			continue;
++		}
+ 		u32 tex_width = 8 << pp->tsp.TexU;
+ 		u32 tex_height = 8 << pp->tsp.TexV;
+ 		for (u32 idx = pp->first; idx < last; idx++)
+diff --git a/core/input/haptic.h b/core/input/haptic.h
+index c4d9a2b..6d94f0a 100644
+--- a/core/input/haptic.h
++++ b/core/input/haptic.h
+@@ -26,36 +26,57 @@ void sdl_setSpring(int, float, float);
+ void sdl_setSine(int, float, float, u32);
+ void sdl_stopHaptic(int);
+ #endif
++#ifdef LIBRETRO
++// NaomiStation: the force feedback of the driving games' drive boards, given to the app (flycast_haptic_callback,
++// shell/libretro/libretro.cpp): effect 0 all stopped, 1 torque (a: -1 to 1, positive to the left), 2 damper (a: strength,
++// b: speed), 3 spring (a: strength, b: speed), 4 vibration (a: strength, b: Hz, ms: how long)
++extern void (*hapticCallback)(int effect, float a, float b, unsigned ms);
++#endif
+ 
+ namespace haptic {
+ 
+ inline static void setTorque(int port, float v) {
+ #ifdef USE_SDL
+ 	sdl_setTorque(port, v);
++#elif defined(LIBRETRO)
++	if (hapticCallback != nullptr && port == 0)
++		hapticCallback(1, v, 0.f, 0);
+ #endif
+ }
+ 
+ inline static void setDamper(int port, float param, float speed) {
+ #ifdef USE_SDL
+ 	sdl_setDamper(port, param, speed);
++#elif defined(LIBRETRO)
++	if (hapticCallback != nullptr && port == 0)
++		hapticCallback(2, param, speed, 0);
+ #endif
+ }
+ 
+ inline static void setSpring(int port, float saturation, float speed) {
+ #ifdef USE_SDL
+ 	sdl_setSpring(port, saturation, speed);
++#elif defined(LIBRETRO)
++	if (hapticCallback != nullptr && port == 0)
++		hapticCallback(3, saturation, speed, 0);
+ #endif
+ }
+ 
+ inline static void setSine(int port, float power, float frequency, u32 duration_ms) {
+ #ifdef USE_SDL
+ 	sdl_setSine(port, power, frequency, duration_ms);
++#elif defined(LIBRETRO)
++	if (hapticCallback != nullptr && port == 0)
++		hapticCallback(4, power, frequency, duration_ms);
+ #endif
+ }
+ 
+ inline static void stopAll(int port) {
+ #ifdef USE_SDL
+ 	sdl_stopHaptic(port);
++#elif defined(LIBRETRO)
++	if (hapticCallback != nullptr && port == 0)
++		hapticCallback(0, 0.f, 0.f, 0);
+ #endif
+ }
+ 
+diff --git a/core/linux/common.cpp b/core/linux/common.cpp
+index 9e20784..d46eacb 100644
+--- a/core/linux/common.cpp
++++ b/core/linux/common.cpp
+@@ -36,7 +36,7 @@ void context_to_segfault(host_context_t* hctx, void* segfault_ctx);
+ #ifndef __SWITCH__
+ static struct sigaction next_segv_handler;
+ #endif
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+ static struct sigaction next_bus_handler;
+ #endif
+ 
+@@ -65,7 +65,6 @@ void fault_handler(int sn, siginfo_t * si, void *segfault_ctx)
+ 		return;
+ 	}
+ 
+-	ERROR_LOG(COMMON, "SIGSEGV @ %p invalid access to %p", (void *)ctx.pc, si->si_addr);
+ #endif
+ 
+ #ifdef __SWITCH__
+@@ -74,11 +73,18 @@ void fault_handler(int sn, siginfo_t * si, void *segfault_ctx)
+ 	svcQueryMemory(&meminfo, &pageinfo, (u64)&__start__);
+ 	ERROR_LOG(COMMON, ".text base: %p -> offset: %lx", (void*)meminfo.addr, ctx.pc - meminfo.addr);
+ #else
++	// NaomiStation: a multiboard game's boards are copies of the core, each with its handler: a fault that isn't this
++	// one's is passed on to the copy before it, and only the last one's is an error
+ 	if (next_segv_handler.sa_sigaction != nullptr)
+ 		next_segv_handler.sa_sigaction(sn, si, segfault_ctx);
+ 	else
+ #endif // !__SWITCH__
++	{
++#if FEAT_SHREC == DYNAREC_JIT
++		ERROR_LOG(COMMON, "SIGSEGV @ %p invalid access to %p", (void *)ctx.pc, si->si_addr);
++#endif
+ 		die("segfault");
++	}
+ }
+ #undef HOST_CTX_READY
+ 
+@@ -95,8 +101,9 @@ void os_InstallFaultHandler()
+ 	act.sa_flags = SA_SIGINFO;
+ 	sigaction(SIGSEGV, &act, &next_segv_handler);
+ #endif
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+     //this is broken on osx/ios/mach in general
++    // (the PS5's FreeBSD kernel may report a write to a protected page as SIGBUS)
+     sigaction(SIGBUS, &act, &next_bus_handler);
+ #endif
+ }
+@@ -106,7 +113,7 @@ void os_UninstallFaultHandler()
+ #ifndef __SWITCH__
+ 	sigaction(SIGSEGV, &next_segv_handler, nullptr);
+ #endif
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+ 	sigaction(SIGBUS, &next_bus_handler, nullptr);
+ #endif
+ }
+diff --git a/core/linux/context.cpp b/core/linux/context.cpp
+index 461ff26..ea39dfb 100644
+--- a/core/linux/context.cpp
++++ b/core/linux/context.cpp
+@@ -23,6 +23,10 @@
+ 
+ #if defined(__OpenBSD__)
+ #define MCTX(p) (((ucontext_t *)(segfault_ctx)) p)
++#elif defined(__PROSPERO__)
++// The console's ucontext_t has 48 bytes between uc_sigmask and uc_mcontext that FreeBSD's does not: the registers
++// start 64 bytes in (ps5platform/context.h), whichever payload SDK's header this is compiled against.
++#define MCTX(p) ((*(mcontext_t *)((char *)(segfault_ctx) + 64)) p)
+ #else
+ #define MCTX(p) (((ucontext_t *)(segfault_ctx))->uc_mcontext p)
+ #endif
+diff --git a/core/linux/posix_vmem.cpp b/core/linux/posix_vmem.cpp
+index dfec4c8..e228e47 100644
+--- a/core/linux/posix_vmem.cpp
++++ b/core/linux/posix_vmem.cpp
+@@ -16,6 +16,12 @@
+ #include "hw/sh4/sh4_if.h"
+ #include "oslib/virtmem.h"
+ 
++#if defined(__PROSPERO__)
++// NaomiStation: a title can't map memory read-write-execute; the recompilers' code goes in direct memory made
++// executable, from the PS5 platform layer (ps5platform/exec.h), as SwanStation's recompiler on the console does.
++#include <ps5platform/exec.h>
++#endif
++
+ #ifndef MAP_NOSYNC
+ #define MAP_NOSYNC 0
+ #endif
+@@ -163,6 +169,11 @@ static size_t reserved_size;
+ // memory using a fallback (that is, regular mallocs and falling back to slow memory JIT).
+ bool init(void **vmem_base_addr, void **sh4rcb_addr, size_t ramSize)
+ {
++#if defined(__PROSPERO__)
++	// No fast memory yet on the console: the guest's memory is allocated as ordinary memory and the recompiler
++	// takes its slower memory path (addrspace::virtmemEnabled() is false).
++	return false;
++#endif
+ 	// Firt let's try to allocate the shm-backed memory
+ 	vmem_fd = allocate_shared_filemem(ramSize);
+ 	if (vmem_fd < 0)
+@@ -245,6 +256,42 @@ void create_mappings(const Mapping *vmem_maps, unsigned nummaps) {
+ 	}
+ }
+ 
++#if defined(__PROSPERO__)
++// Each recompiler's code area (the SH4's, the ARM7's, the AICA DSP's) has one region, made the first time and kept:
++// an emulator started again asks for its area again without releasing it first.
++static struct { void *area; void *region; size_t size; } jit_regions[8];
++
++bool prepare_jit_block(void *code_area, size_t size, void **code_area_rwx)
++{
++	for (auto& r : jit_regions)
++		if (r.area == code_area && r.size >= size)
++		{
++			*code_area_rwx = r.region;
++			return true;
++		}
++	// Within +/-2 GiB of the area in the core's own image, so the generated code calls the core's functions with
++	// 32-bit displacements as it would from the area itself
++	void *region = ps5_exec_allocate(size, (uintptr_t)code_area);
++	if (region == nullptr)
++	{
++		ERROR_LOG(VMEM, "prepare_jit_block: no executable memory for %zu bytes", size);
++		return false;
++	}
++	for (auto& r : jit_regions)
++		if (r.area == nullptr)
++		{
++			r = { code_area, region, size };
++			break;
++		}
++	*code_area_rwx = region;
++	return true;
++}
++
++void release_jit_block(void *code_area, size_t size)
++{
++	// Kept for the next start (prepare_jit_block)
++}
++#else
+ // Prepares the code region for JIT operations, thus marking it as RWX
+ bool prepare_jit_block(void *code_area, size_t size, void **code_area_rwx)
+ {
+@@ -285,6 +332,7 @@ void release_jit_block(void *code_area, size_t size)
+ {
+ 	munmap(code_area, size);
+ }
++#endif // !__PROSPERO__
+ 
+ // Use two addr spaces: need to remap something twice, therefore use allocate_shared_filemem()
+ bool prepare_jit_block(void *code_area, size_t size, void **code_area_rw, ptrdiff_t *rx_offset)
+diff --git a/core/linux/ps5_libc.c b/core/linux/ps5_libc.c
+new file mode 100644
+index 0000000..8d2ff8d
+--- /dev/null
++++ b/core/linux/ps5_libc.c
+@@ -0,0 +1,55 @@
++/*
++ * NaomiStation - what Flycast calls that the PS5's libc doesn't have, for a title (no system module exports them,
++ * or only one a title doesn't load): the answers a system without them gives. Built only for the PS5
++ * (CMakeLists.txt, PS5).
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include <errno.h>
++#include <locale.h>
++#include <netdb.h>
++#include <stddef.h>
++
++/* LogManager formats its lines in the "C" locale: the console's only one */
++locale_t uselocale(locale_t locale)
++{
++	(void)locale;
++	return LC_GLOBAL_LOCALE;
++}
++
++/* PTYPipe (a Naomi game's serial port as a pseudo-terminal, for a debugger): no pseudo-terminals on the console */
++int grantpt(int fd)
++{
++	(void)fd;
++	errno = ENOSYS;
++	return -1;
++}
++
++int unlockpt(int fd)
++{
++	(void)fd;
++	errno = ENOSYS;
++	return -1;
++}
++
++char *ptsname(int fd)
++{
++	(void)fd;
++	errno = ENOSYS;
++	return NULL;
++}
++
++/* asio, naming an IPv6 address's scope: by its number instead */
++char *if_indextoname(unsigned index, char *name)
++{
++	(void)index, (void)name;
++	errno = ENXIO;
++	return NULL;
++}
++
++/* Only libScePosixForWebKit exports it, a module a title doesn't load (the call would jump to nothing): Flycast's
++ * network features look names up through getaddrinfo, which the app's libc has */
++struct hostent *gethostbyname(const char *name)
++{
++	(void)name;
++	return NULL;
++}
+diff --git a/core/network/naomi_network.cpp b/core/network/naomi_network.cpp
+index 172daf8..28ed6c3 100644
+--- a/core/network/naomi_network.cpp
++++ b/core/network/naomi_network.cpp
+@@ -30,6 +30,133 @@ using namespace i18n;
+ 
+ NaomiNetwork naomiNetwork;
+ 
++#ifdef LIBRETRO
++#include <condition_variable>
++#include <mutex>
++
++// NaomiStation: what each cabinet has sent the other. A cabinet sends once a frame and takes once a frame what the other
++// sent, waiting for it: so the two run in step, a frame's data apart at most.
++struct LinkMemory
++{
++	struct Packet {
++		u16 number;
++		u32 size;
++		u8 data[0x4000];
++	};
++	struct Cabinet {
++		bool up;			// its network board runs
++		unsigned count;		// packets waiting for it, the oldest first
++		Packet packets[2];
++	};
++	std::mutex mutex;
++	std::condition_variable cond;
++	std::atomic<int> framesRunning;	// retro_run()s in progress, of either
++	bool exit;
++	Cabinet cabinets[2];
++};
++static LinkMemory *linkMemory;
++static int linkNode = -1;
++
++// node 0 makes the block's contents, and is set up first
++void naomiLinkSetup(void *(*shared)(size_t size), int node)
++{
++	linkMemory = shared != nullptr ? (LinkMemory *)shared(sizeof(LinkMemory)) : nullptr;
++	linkNode = linkMemory != nullptr ? node : -1;
++	if (linkNode == 0)
++		new (linkMemory) LinkMemory();
++}
++
++int naomiLinkNode() {
++	return linkNode;
++}
++
++// Neither waits for the other from here, so the app can stop them one by one
++void naomiLinkStop()
++{
++	if (linkNode < 0)
++		return;
++	{
++		std::lock_guard<std::mutex> lock(linkMemory->mutex);
++		linkMemory->exit = true;
++	}
++	linkMemory->cond.notify_all();
++}
++
++void naomiLinkFrame(bool running)
++{
++	if (linkNode >= 0)
++		linkMemory->framesRunning += running ? 1 : -1;
++}
++
++void naomiLinkConnect(bool up)
++{
++	{
++		std::lock_guard<std::mutex> lock(linkMemory->mutex);
++		linkMemory->cabinets[linkNode].up = up;
++		if (up)
++			linkMemory->exit = false;	// (after a Reset)
++		linkMemory->cabinets[linkNode].count = 0;
++	}
++	linkMemory->cond.notify_all();
++	NOTICE_LOG(NETWORK, "Link: cabinet %d %s", linkNode + 1, up ? "connected" : "disconnected");
++}
++
++bool naomiLinkPeerUp()
++{
++	std::lock_guard<std::mutex> lock(linkMemory->mutex);
++	return linkMemory->cabinets[linkNode ^ 1].up;
++}
++
++bool naomiLinkReceive(u8 *data, u32 size, u16 *packetNumber)
++{
++	std::unique_lock<std::mutex> lock(linkMemory->mutex);
++	LinkMemory::Cabinet& cabinet = linkMemory->cabinets[linkNode];
++	const LinkMemory::Cabinet& peer = linkMemory->cabinets[linkNode ^ 1];
++	int waits = 0;
++	while (cabinet.count == 0)
++	{
++		if (!peer.up || linkMemory->exit)
++			return false;
++		if (linkMemory->cond.wait_for(lock, std::chrono::milliseconds(100)) == std::cv_status::no_timeout)
++			continue;
++		// (the app runs no frames, its menu is open: as long as that lasts)
++		if (linkMemory->framesRunning == 0)
++			waits = 0;
++		else if (++waits == 20)
++		{
++			WARN_LOG(NETWORK, "Link: cabinet %d had nothing from the other", linkNode + 1);
++			return false;
++		}
++	}
++	const LinkMemory::Packet& packet = cabinet.packets[0];
++	memcpy(data, packet.data, std::min(size, packet.size));
++	*packetNumber = packet.number;
++	if (--cabinet.count > 0)
++		cabinet.packets[0] = cabinet.packets[1];
++	return true;
++}
++
++void naomiLinkSend(const u8 *data, u32 size, u16 packetNumber)
++{
++	{
++		std::lock_guard<std::mutex> lock(linkMemory->mutex);
++		LinkMemory::Cabinet& peer = linkMemory->cabinets[linkNode ^ 1];
++		if (!peer.up)
++			return;
++		if (peer.count == std::size(peer.packets)) {
++			// the oldest is lost
++			peer.packets[0] = peer.packets[1];
++			peer.count--;
++		}
++		LinkMemory::Packet& packet = peer.packets[peer.count++];
++		packet.number = packetNumber;
++		packet.size = std::min<u32>(size, sizeof(packet.data));
++		memcpy(packet.data, data, packet.size);
++	}
++	linkMemory->cond.notify_all();
++}
++#endif
++
+ bool NaomiNetwork::init()
+ {
+ 	if (!config::NetworkEnable)
+diff --git a/core/network/naomi_network.h b/core/network/naomi_network.h
+index d3bc70d..556d3e4 100644
+--- a/core/network/naomi_network.h
++++ b/core/network/naomi_network.h
+@@ -29,6 +29,19 @@
+ #include <future>
+ #include <vector>
+ 
++#ifdef LIBRETRO
++// NaomiStation: two cabinets joined by their network boards (F355 Challenge Twin's two seats), each a copy of the core
++// in one process: the ring is a block of memory the app gives to both (flycast_link_setup, libretro.cpp), not a socket
++void naomiLinkSetup(void *(*shared)(size_t size), int node);
++void naomiLinkStop();
++int naomiLinkNode();	// this cabinet's place, 0 the first; -1: not linked
++void naomiLinkFrame(bool running);
++void naomiLinkConnect(bool up);
++bool naomiLinkPeerUp();	// the other cabinet's network board runs
++bool naomiLinkReceive(u8 *data, u32 size, u16 *packetNumber);
++void naomiLinkSend(const u8 *data, u32 size, u16 packetNumber);
++#endif
++
+ class NaomiNetwork
+ {
+ public:
+diff --git a/core/network/net_handshake.cpp b/core/network/net_handshake.cpp
+index 7a20103..8c23bc9 100644
+--- a/core/network/net_handshake.cpp
++++ b/core/network/net_handshake.cpp
+@@ -68,7 +68,18 @@ public:
+ void NetworkHandshake::init()
+ {
+ 	if (settings.platform.isArcade())
++	{
++#ifdef LIBRETRO
++		// NaomiStation: linked to the other cabinet in the app (naomi_network.cpp)
++		if (naomiLinkNode() >= 0 && !settings.naomi.slave)
++		{
++			naomi_eeprom_link_record();
++			setNaomiNetworkConfig(naomiLinkNode(), 2);
++		}
++		else
++#endif
+ 		setNaomiNetworkConfig(-1, 0);
++	}
+ 
+ 	if (config::GGPOEnable) {
+ 		instance = new GGPONetworkHandshake();
+diff --git a/core/oslib/virtmem.h b/core/oslib/virtmem.h
+index a5fc72c..559fcf0 100644
+--- a/core/oslib/virtmem.h
++++ b/core/oslib/virtmem.h
+@@ -3,6 +3,10 @@
+ 
+ #if defined(_WIN32) || defined(__APPLE__) || defined(__SWITCH2__)
+ #define DECLARE_CODE_CACHE(Name, Size) static u8 *Name;
++#elif defined(__PROSPERO__)
++// The PS5: only a marker in the image, for prepare_jit_block to place the code near; the code itself goes in
++// executable direct memory (linux/posix_vmem.cpp), not in the image's .text
++#define DECLARE_CODE_CACHE(Name, Size) alignas(64) static u8 Name[64];
+ #elif defined(__ANDROID__)
+ #define DECLARE_CODE_CACHE(Name, Size) alignas(4096) static u8 Name[Size];
+ #elif defined(__OpenBSD__)
+diff --git a/core/rend/vulkan/vk_context_lr.cpp b/core/rend/vulkan/vk_context_lr.cpp
+index 1e8fbeb..4d48e4e 100644
+--- a/core/rend/vulkan/vk_context_lr.cpp
++++ b/core/rend/vulkan/vk_context_lr.cpp
+@@ -395,16 +395,29 @@ bool VulkanContext::init(retro_hw_render_interface_vulkan *retro_render_if)
+ 	quadPipeline->Init(shaderManager.get(), *renderPass, 0);
+ 	quadPipelineWithAlpha->Init(shaderManager.get(), *renderPass, 0);
+ 	quadDrawer->Init(quadPipeline.get());
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	quadRotatePipeline = std::make_unique<QuadPipeline>(true, true);
++	quadRotateDrawer = std::make_unique<QuadDrawer>();
++	quadRotatePipeline->Init(shaderManager.get(), *renderPass, 0);
++	quadRotateDrawer->Init(quadRotatePipeline.get());
++#endif
+ 	overlay = std::make_unique<VulkanOverlay>();
+ 	overlay->Init(quadPipelineWithAlpha.get());
+ 
+ 	return true;
+ }
+ 
+-void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const vk::Extent2D& extent, float aspectRatio)
++void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const vk::Extent2D& frameExtent, float aspectRatio)
+ {
+ 	if (image == vk::Image())
+ 		return;
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	// a vertical game: the image handed over is portrait, the frame turned a quarter (libretro.cpp reports it so)
++	const bool rotate = config::Rotate90;
++	const vk::Extent2D extent = rotate ? vk::Extent2D(frameExtent.height, frameExtent.width) : frameExtent;
++#else
++	const vk::Extent2D& extent = frameExtent;
++#endif
+ 	float shiftX, shiftY;
+ 	getVideoShift(shiftX, shiftY);
+ 
+@@ -420,11 +433,23 @@ void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const
+ 	vtx[0].y = vtx[1].y = -1.f + shiftY * 2.f / extent.height;
+ 	vtx[2].y = vtx[3].y = vtx[0].y + 2;
+ 
+-	quadPipeline->BindPipeline(cmdBuffer);
+ 	vk::Viewport viewport(0, 0, extent.width, extent.height);
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	if (rotate)
++	{
++		quadRotatePipeline->BindPipeline(cmdBuffer);
++		cmdBuffer.setViewport(0, viewport);
++		cmdBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(0, 0), extent));
++		quadRotateDrawer->Draw(cmdBuffer, imageView, vtx, false);
++	}
++	else
++#endif
++	{
++	quadPipeline->BindPipeline(cmdBuffer);
+ 	cmdBuffer.setViewport(0, viewport);
+ 	cmdBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(0, 0), extent));
+ 	quadDrawer->Draw(cmdBuffer, imageView, vtx, false);
++	}
+ 	overlay->Draw(cmdBuffer, extent, config::EmulateFramebuffer ? 1 : (int)config::RenderResolution / 480.f,
+ 			true, true);
+ 	endFrame(image);
+@@ -546,6 +571,10 @@ void VulkanContext::term()
+ 	commandPool.Term();
+ 	quadDrawer.reset();
+ 	quadPipeline.reset();
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	quadRotateDrawer.reset();
++	quadRotatePipeline.reset();
++#endif
+ 	quadPipelineWithAlpha.reset();
+ 	renderPass.reset();
+ 	shaderManager.reset();
+diff --git a/core/rend/vulkan/vk_context_lr.h b/core/rend/vulkan/vk_context_lr.h
+index 3726b98..5c35782 100644
+--- a/core/rend/vulkan/vk_context_lr.h
++++ b/core/rend/vulkan/vk_context_lr.h
+@@ -160,6 +160,11 @@ private:
+ 	std::unique_ptr<QuadPipeline> quadPipeline;
+ 	std::unique_ptr<QuadPipeline> quadPipelineWithAlpha;
+ 	std::unique_ptr<QuadDrawer> quadDrawer;
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	// NaomiStation: a vertical game's picture turned upright here (config::Rotate90), as the desktop context does
++	std::unique_ptr<QuadPipeline> quadRotatePipeline;
++	std::unique_ptr<QuadDrawer> quadRotateDrawer;
++#endif
+ 	std::vector<vk::UniqueFramebuffer> framebuffers;
+ 	std::vector<std::unique_ptr<FramebufferAttachment>> colorAttachments;
+ 	std::unique_ptr<VulkanOverlay> overlay;
+diff --git a/core/stdclass.h b/core/stdclass.h
+index e618087..9891077 100644
+--- a/core/stdclass.h
++++ b/core/stdclass.h
+@@ -23,6 +23,11 @@ extern const unsigned long PAGE_SIZE;
+ #define MAX_PAGE_SIZE 16384
+ #elif defined(__APPLE__) && defined(__aarch64__)
+ #define PAGE_SIZE 16384
++#elif defined(__PROSPERO__)
++// The PS5's pages are 16 KiB: a protection change covers whole ones (ps5platform/exec.h)
++#undef PAGE_SIZE
++#undef PAGE_MASK
++#define PAGE_SIZE 16384
+ #elif !defined(PAGE_SIZE)
+ #define PAGE_SIZE 4096
+ #endif
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index 1117ca1..e4b3a28 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -61,6 +61,10 @@
+ #include "hw/pvr/pvr_regs.h"
+ #include "hw/pvr/Renderer_if.h"
+ #include "hw/naomi/naomi_cart.h"
++#include "hw/naomi/gdcartridge.h"
++#include "hw/naomi/multiboard.h"
++#include "hw/naomi/naomi.h"
++#include "network/naomi_network.h"
+ #include "hw/naomi/card_reader.h"
+ #include "LogManager.h"
+ #include "cheats.h"
+@@ -278,9 +282,21 @@ void retro_set_audio_sample(retro_audio_sample_t cb)
+ 	// Nothing to do here
+ }
+ 
++// NaomiStation: whether the frame had a sound to hear: the game playing one ends a GD-ROM game's start-up (gdcartridge.cpp)
++static retro_audio_sample_batch_t appAudioBatch;
++static bool frameSound;
++static size_t audioBatch(const int16_t *data, size_t frames)
++{
++	if (gdBooting())
++		for (size_t i = 0; i < frames * 2 && !frameSound; i++)
++			frameSound = data[i] > 256 || data[i] < -256;
++	return appAudioBatch(data, frames);
++}
++
+ void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
+ {
+-	audio_batch_cb = cb;
++	appAudioBatch = cb;
++	audio_batch_cb = audioBatch;
+ }
+ 
+ void retro_set_input_poll(retro_input_poll_t cb)
+@@ -437,7 +453,9 @@ void retro_deinit()
+ 	}
+ 	os_UninstallFaultHandler();
+ 	
+-#if defined(__APPLE__) || (defined(__GNUC__) && defined(__linux__) && !defined(__ANDROID__))
++#if defined(__APPLE__) || (defined(__GNUC__) && defined(__linux__) && !defined(__ANDROID__)) || defined(__PROSPERO__)
++	// PS5: the emulator stays set up (as on Linux), so the next retro_init finds it ready: emu.term() would leave it
++	// Terminated, and the next game's retro_init would stop at init's verify(state == Init)
+ 	addrspace::release();
+ #else
+ 	emu.term();
+@@ -743,6 +761,15 @@ static void setGameGeometry(retro_game_geometry& geometry)
+ 	// Avoid gigantic window size at startup
+ 	geometry.base_width = 640;
+ 	geometry.base_height = 480;
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	if (config::Rotate90)
++	{
++		// a vertical game, turned upright by the renderer: a portrait picture
++		if (geometry.aspect_ratio > 1.f)
++			geometry.aspect_ratio = 1.f / geometry.aspect_ratio;
++		std::swap(geometry.base_width, geometry.base_height);
++	}
++#endif
+ }
+ 
+ bool setAVInfo(retro_system_av_info& avinfo)
+@@ -1261,6 +1288,13 @@ static void update_variables(bool first_startup)
+ 
+ void retro_run()
+ {
++#ifdef NAOMI_MULTIBOARD
++	struct BoardFrame {
++		BoardFrame() { naomiLinkFrame(true); if (settings.naomi.multiboard) multiboardFrame(true); else done = true; }
++		~BoardFrame() { naomiLinkFrame(false); if (!done) multiboardFrame(false); }
++		bool done = false;
++	} boardFrame;
++#endif
+ 	bool updated = false;
+ 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+ 		update_variables(false);
+@@ -1344,20 +1378,146 @@ void retro_run()
+ 		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avinfo);
+ 	}
+ 
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	if (config::Rotate90) // the image is portrait (vk_context_lr.cpp, PresentFrame)
++		video_cb(is_dupe ? 0 : RETRO_HW_FRAME_BUFFER_VALID, framebufferHeight, framebufferWidth, 0);
++	else
++#endif
+ 	video_cb(is_dupe ? 0 : RETRO_HW_FRAME_BUFFER_VALID, framebufferWidth, framebufferHeight, 0);
+ 
+ 	if (!config::ThreadedRendering || config::LimitFPS)
+ 		retro_audio_upload();
+ 	else
+ 		retro_audio_flush_buffer();
++	gdBootFrame(frameSound);
++	frameSound = false;
+ 
+ 	first_run = false;
+ }
+ 
++// NaomiStation: a GD-ROM game's machine is still starting (its BIOS, the game's first loading): the app runs it as fast
++// as it can meanwhile
++extern "C" bool flycast_booting(void)
++{
++	return gdBooting();
++}
++
++// NaomiStation: how far the game's load is (its ROMs, its GD-ROM's sectors), for the app's loading bar, which reads it
++// from another thread while retro_load_game runs
++static LoadProgress loadProgress;
++extern "C" float flycast_load_progress(void)
++{
++	return loadProgress.progress;
++}
++
++// NaomiStation: the app's steering wheel takes the drive boards' force feedback (core/input/haptic.h), called from the
++// emulation's thread
++void (*hapticCallback)(int effect, float a, float b, unsigned ms);
++extern "C" void flycast_haptic_callback(void (*callback)(int effect, float a, float b, unsigned ms))
++{
++	hapticCallback = callback;
++}
++
++static uint32_t map_gamepad_button(unsigned device, unsigned id);
++
++// NaomiStation: the game's own name for the cabinet control a pad's button (id) or a light gun's works, for the game
++// menu's Buttons page: "" for a control without a name, NULL when the game has none there. pedal: the analog control on
++// a pad's trigger instead (R2, L2). The names a libretro core sends (set_input_descriptors) come before the game's are
++// known, and not for the app's kind of pad.
++extern "C" const char *flycast_control_name(int lightgun, unsigned id, int pedal)
++{
++	if (pedal)
++	{
++		const unsigned axis = id == RETRO_DEVICE_ID_JOYPAD_R2 ? 4 : id == RETRO_DEVICE_ID_JOYPAD_L2 ? 5 : ~0u;
++		if (NaomiGameInputs != NULL)
++			for (int i = 0; NaomiGameInputs->axes[i].name != NULL; i++)
++				if (NaomiGameInputs->axes[i].axis == axis)
++					return NaomiGameInputs->axes[i].name;
++		return NULL;
++	}
++	if (!lightgun && id == RETRO_DEVICE_ID_JOYPAD_L && haveCardReader)
++		return "INSERT CARD";
++	uint32_t mask = map_gamepad_button(lightgun ? RETRO_DEVICE_LIGHTGUN : RETRO_DEVICE_JOYPAD, id);
++	if (!lightgun && settings.platform.isAtomiswave() && settings.input.lightgunGame)
++	{
++		// a gun game played with a pad: its first button is the trigger, the others one further (UpdateInputStateNaomi)
++		if (mask == AWAVE_BTN0_KEY)
++			mask = AWAVE_TRIGGER_KEY;
++		else if (mask == AWAVE_BTN1_KEY)
++			mask = AWAVE_BTN0_KEY;
++		else if (mask == AWAVE_BTN2_KEY)
++			mask = AWAVE_BTN1_KEY;
++		else if (mask == AWAVE_BTN3_KEY)
++			mask = AWAVE_BTN2_KEY;
++	}
++	if (mask == 0)
++		return NULL;
++	if (NaomiGameInputs == NULL)
++		return "";
++	for (int i = 0; NaomiGameInputs->buttons[i].source != 0; i++)
++		if (NaomiGameInputs->buttons[i].source == mask)
++			return NaomiGameInputs->buttons[i].name;
++	return NULL;
++}
++
++#ifdef NAOMI_MULTIBOARD
++// NaomiStation: the multiboard games (F355 Challenge) with each board a copy of the core in the app: the memory the
++// boards share (the same block for every copy) and which board this copy is (0 the master, before its load)
++static int multiboardBoard;
++extern "C" void flycast_multiboard_setup(void *(*shared)(size_t size), int boardId, int slaves)
++{
++	// (1: one slave board, a twin cabinet; more: as many as the game has, a deluxe one's three screens)
++	config::MultiboardSlaves.setDefault(slaves > 1 ? 2 : 1);
++	multiboardBoard = boardId;
++	multiboardSetup(shared, boardId);
++}
++// before the app stops the boards, one after the other: they no longer wait for each other
++extern "C" void flycast_multiboard_stop()
++{
++	multiboardStop();
++}
++// two linked cabinets (F355 Challenge Twin's two seats), each a master with its own slave board and its own multiboard
++// memory: the memory their network boards share, and this one's place (0, set up first, or 1; -1: none), before its load
++extern "C" void flycast_link_setup(void *(*shared)(size_t size), int node)
++{
++	naomiLinkSetup(shared, node);
++}
++// before the app stops them, one after the other
++extern "C" void flycast_link_stop()
++{
++	naomiLinkStop();
++}
++// what this board waits to have drawn is drawn now, by the thread that runs the boards' frames; idle: called while a
++// board's frame is waited for, to do so for every board (Renderer_if.cpp)
++extern void (*multiboardIdle)();
++void rend_service();
++extern "C" void flycast_multiboard_service()
++{
++	rend_service();
++}
++extern "C" void flycast_multiboard_idle(void (*idle)(void))
++{
++	multiboardIdle = idle;
++}
++#endif
++#ifdef HAVE_VULKAN
++// NaomiStation: a second copy of the core draws with the first copy's Vulkan device (the app's one screen), which it
++// didn't make itself (its context negotiation's create_device): its Vulkan functions are looked up here instead
++extern "C" void flycast_vulkan_share(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkDevice device)
++{
++#if VULKAN_HPP_DISPATCH_LOADER_DYNAMIC == 1
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(gipa);
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Instance(instance));
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Device(device));
++#endif
++}
++#endif
++
+ static bool loadGame()
+ {
+ 	try {
+-		emu.loadGame(game_data.c_str());
++		loadProgress.reset();
++		emu.loadGame(game_data.c_str(), &loadProgress);
+ 	} catch (const FlycastException& e) {
+ 		ERROR_LOG(BOOT, "%s", e.what());
+ 		os_notify(e.what(), 5000);
+@@ -1378,7 +1538,9 @@ void retro_reset()
+ 	loadGame();
+ 	if (rotate_game)
+ 		config::Widescreen.override(false);
++#ifndef LIBRETRO_ROTATE_IN_CORE
+ 	config::Rotate90 = false;
++#endif
+ 
+ 	retro_game_geometry geometry;
+ 	setGameGeometry(geometry);
+@@ -2340,6 +2502,18 @@ bool retro_load_game(const struct retro_game_info *game)
+ 
+ 		game_data = game->path;
+ 	}
++#ifdef NAOMI_MULTIBOARD
++	// NaomiStation: a slave board, a second copy of the core: its "game" is its BIOS set's name (f355bios), found
++	// beside the master's game (the path's folder, g_roms_dir), its cartridge the master's over the boards' link
++	if (multiboardBoard > 0)
++	{
++		settings.naomi.multiboard = true;
++		settings.naomi.slave = true;
++		settings.platform.system = DC_PLATFORM_NAOMI;
++		game_data = path_basename(game->path);
++		NOTICE_LOG(BOOT, "retro_load_game: multiboard slave %d, BIOS %s", multiboardBoard, game_data.c_str());
++	}
++#endif
+ 
+ 	{
+ 		char data_dir[1024];
+@@ -2424,7 +2598,14 @@ bool retro_load_game(const struct retro_game_info *game)
+ 	rotate_game = config::Rotate90;
+ 	if (rotate_game)
+ 		config::Widescreen.override(false);
++#ifdef LIBRETRO_ROTATE_IN_CORE
++	// NaomiStation: a vertical game's picture is turned by the renderer itself (its transform, as Flycast's own
++	// frontend does), not left to the frontend: the GPU's image arrives upright, nothing to turn on the way to the
++	// screen. The frontend is told there's no rotation.
++	rotate_game = false;
++#else
+ 	config::Rotate90 = false;	// actual framebuffer rotation is done by frontend
++#endif
+ 
+ 	setRotation();
+ 
+@@ -2447,6 +2628,12 @@ void retro_unload_game()
+ {
+ 	INFO_LOG(COMMON, "Flycast unloading game");
+ 	emu.unloadGame();
++#ifdef NAOMI_MULTIBOARD
++	// NaomiStation: the board of a multiboard game ends with its game, not at the next one's load
++	settings.naomi.multiboard = false;
++	settings.naomi.slave = false;
++	naomi_multiboardEnd();
++#endif
+ 	dreampotato::term();
+ 	game_data.clear();
+ 	disk_paths.clear();
+@@ -2922,6 +3109,13 @@ static void UpdateInputStateNaomi(u32 port)
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT);
++			// NaomiStation: the cabinet's Test and Service buttons too, which a light gun has no inputs for: from the
++			// same player's pad, as without a gun
++			if (allow_service_buttons)
++			{
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_L3);
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_R3);
++			}
+ 
+ 			bool force_offscreen = false;
+ 
+@@ -3579,6 +3773,8 @@ void os_UpdateInputState()
+ 	UpdateInputState(1);
+ 	UpdateInputState(2);
+ 	UpdateInputState(3);
++	if (gdPressStart())	// NaomiStation
++		kcode[0] &= ~NAOMI_START_KEY;
+ }
+ 
+ static void updateVibration(u32 port, float power, float inclination, u32 durationMs)
+diff --git a/shell/libretro/option_lr.h b/shell/libretro/option_lr.h
+index d86dd89..c24912a 100644
+--- a/shell/libretro/option_lr.h
++++ b/shell/libretro/option_lr.h
+@@ -94,6 +94,8 @@ public:
+ 
+ 	T& get() { return value; }
+ 	void set(T v) { value = v; }
++	// NaomiStation: a value of the app's own, kept through reset()
++	void setDefault(T v) { defaultValue = v; value = v; }
+ 
+ 	void override(T v) {
+ 		overriddenDefault = v;
+diff --git a/shell/libretro/oslib.cpp b/shell/libretro/oslib.cpp
+index 87c41a8..1234872 100644
+--- a/shell/libretro/oslib.cpp
++++ b/shell/libretro/oslib.cpp
+@@ -20,6 +20,7 @@
+ #include "stdclass.h"
+ #include "file/file_path.h"
+ #include "oslib/i18n.h"
++#include "network/naomi_network.h"
+ #ifndef _WIN32
+ #include <unistd.h>
+ #endif
+@@ -70,7 +71,8 @@ std::string getVmuPath(const std::string& port, bool save)
+ 
+ std::string getArcadeFlashPath()
+ {
+-	return arcadeFlashPath;
++	// NaomiStation: the second of two linked cabinets keeps its own (naomi_network.cpp)
++	return naomiLinkNode() > 0 ? arcadeFlashPath + ".seat2" : arcadeFlashPath;
+ }
+ 
+ std::string findFlash(const std::string& prefix, const std::string& names_ro)
+@@ -124,7 +126,26 @@ std::string findNaomiBios(const std::string& name)
+ 		// File not found in system dir, try game dir instead
+ 		basepath = g_roms_dir + name;
+ 		if (!path_is_valid(basepath.c_str()))
+-			return "";
++		{
++			// NaomiStation: then the system folder itself (the app's BIOS folder, naomi.zip directly in it), then
++			// a bios folder in the game's folder or beside it (games and BIOS on an NFS share)
++			std::string beside(g_roms_dir); // the game's folder without its last part (no "..": the NFS layer has none)
++			if (!beside.empty())
++				beside.pop_back();
++			beside = beside.substr(0, beside.find_last_of("/\\") + 1);
++			const std::string candidates[] = {
++				std::string(retro_get_system_directory()) + PATH_DEFAULT_SLASH() + name,
++				std::string(g_roms_dir) + "bios" + PATH_DEFAULT_SLASH() + name,
++				beside.empty() ? std::string() : beside + "bios" + PATH_DEFAULT_SLASH() + name,
++			};
++			basepath.clear();
++			for (const std::string& candidate : candidates)
++				if (!candidate.empty() && path_is_valid(candidate.c_str()))
++				{
++					basepath = candidate;
++					break;
++				}
++		}
+ 	}
+ 	return basepath;
+ }

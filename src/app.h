@@ -97,7 +97,7 @@ void app_rescan_report(void); /* app_rescan, then says how many games there are 
 /* True while NFS shares (Settings > System) are being mounted or their games listed: the shelf says so instead of
  * calling itself empty. */
 bool app_library_loading(void);
-/* True while a game is on its way from the shelf (OdinStation: its sets copied from an NFS share) */
+/* True while a game is on its way from the shelf (the arcade apps: its sets copied from an NFS share first) */
 bool app_game_loading(void);
 void app_restart_covers(void);
 /* The controller that moves through the app (the shelf, Settings, dialogs): player 1's; the others are only for playing.
@@ -125,7 +125,20 @@ void app_save_settings(void);
 bool app_test_menu_offered(void);
 bool app_test_menu_on(void);
 void app_test_menu_set(bool on);
+#if defined(STATION_GAME_BUTTONS)
+/* The game menu's Buttons page (STATION_GAME_BUTTONS): the running game's cabinet controls and the pad button each is on
+ * (an index into APP_PAD_BUTTONS, -1 for another), kept for the game at once; reset: Settings' button mapping again. The
+ * D-pad is a choice only in a game with a control of its own on it (a gear lever): app_button_pads, how many are. */
+#define APP_PAD_BUTTONS {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "None", "Up", "Down", "Left", "Right"}
+int app_buttons_count(void);
+const char *app_button_name(int index);
+int app_button_get(int index);
+void app_button_set(int index, int choice);
+void app_buttons_reset(void);
+int app_button_pads(void);
+#endif
 void app_open_settings(enum Screen back_to);
+void app_open_remap(enum Screen back_to); /* Settings' button mapping alone; Circle goes back to back_to */
 /* Settings from the shelf, with `game` (the one under the cursor) to choose "This game" for. */
 void app_open_shelf_settings(const Game *game);
 /* Back from Settings to the shelf: the shelf's game no longer has its settings loaded. */
@@ -179,6 +192,7 @@ void profile_screen(uint32_t pressed);
 void cheat_search_screen(uint32_t pressed);
 void menu_open(void);
 void settings_opened(void);
+void settings_open_remap(void); /* Settings' button-mapping page alone (the game menu's Buttons, STATION_MENU_REMAP) */
 void shelf_init(int last_game);
 void shelf_select_game(int library_index);
 /* Nothing is open on the shelf (no Continue box, no launch under way, no cover picker). */

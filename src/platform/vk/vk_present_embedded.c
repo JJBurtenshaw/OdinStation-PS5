@@ -245,6 +245,10 @@ bool vkp_set_mode(int width, int height, char *error, size_t size)
     return false;
 }
 
+/* ---------------------------------------------------------------- no PS VR2 headset here (RedStation's 3D shelf) */
+
+bool vkp_ui_stereo(void) { return false; }
+
 /* ---------------------------------------------------------------- no game picture here */
 
 bool vkp_game_image_ready(void) { return false; }

@@ -30,6 +30,9 @@ enum ShelfCategory
     CAT_SEGA,        /* StereoStation: the Master System's games (Gearsystem), and the NES's, Famicom's and Disk System's */
     CAT_NINTENDO,
     CAT_ARCADE, /* StereoStation's arcade games */
+    CAT_NAOMI,  /* NaomiStation: its systems (Game.board) */
+    CAT_NAOMI2,
+    CAT_ATOMISWAVE,
     CAT_COUNT
 };
 

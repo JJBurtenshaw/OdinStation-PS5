@@ -11,11 +11,13 @@
 #define SwanStationPS5_TITLE "MegaStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98645"          /* also in systems/md/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/MegaStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "1.1.2" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "1.2.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Mega Drive"             /* the system, in the interface's texts */
 #define STATION_CORE_NAME "BlastEm"                  /* the emulator */
 #define STATION_USB_FOLDER "md"                      /* games on a USB drive or extended storage: /mnt/usb0/md... */
+#define STATION_SPLASH 1 /* its wordmark as the app opens, as the arcade apps' (src/ui/coverflow.c) */
+#define STATION_SPLASH_LINE "Sega Mega Drive / Genesis, Sega CD and 32X" /* under it (systems= in systems/md/station.txt: the launch screen's) */
 #define STATION_THEME_MAIN "Genesis"                     /* the default theme (src/ui/theme.c) */
 #define STATION_THEME_LIGHT "Mega Drive"
 #define STATION_SAVE_SUFFIX ".sav"                   /* a game's save RAM: <saves>/<game file's name>.sav */
