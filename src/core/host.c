@@ -2292,13 +2292,17 @@ int odin_retro_odinstation_most_linked(const char *path); /* the core: the most 
 
 /* OdinStation: Settings > Display's Internal resolution and 2D pictures, as cores/odin/odin_libretro.cpp reads them
  * (read_look) */
+static int odin_linked = 1; /* the machines on the split screen */
+
 static void apply_odin_options(const Settings *s)
 {
     static const char *const scales[] = {"1", "2", "3", "4"};
     static const char *const flats[] = {"raw", "snap", "native"};
-    /* Automatic (0): by the screen's mode, 4x on 4K, 3x on 1440p, 2x below; else Native to 4x (1..4) */
+    /* Automatic (0): by the screen's mode, 4x on 4K, 3x on 1440p, 2x below; else Native to 4x (1..4). On a split screen
+     * what each picture's part of it shows: 3x for two on 4K, else 2x */
     const int sh = plat_screen_height();
-    const int scale = s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
+    const int automatic = odin_linked > 1 ? (sh >= 2160 && odin_linked == 2 ? 3 : 2) : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
+    const int scale = s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res : automatic;
     set_option("odin_internal_resolution", scales[scale - 1]);
     set_option("odin_flat_2d", flats[(unsigned)s->odin_flat % 3]);
 }
@@ -4841,7 +4845,9 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         /* linked cabinets on a split screen (cores/odin/odin_libretro.cpp, LinkedBoard), read as the game loads */
         static const char *const linked[] = {"1", "2", "3", "4"};
         const int most = odin_retro_odinstation_most_linked(game_path), players = host_split_players(most);
-        set_option("odin_linked_players", linked[players < 1 ? 0 : players > 4 ? 3 : players - 1]);
+        odin_linked = players < 1 ? 1 : players > 4 ? 4 : players;
+        set_option("odin_linked_players", linked[odin_linked - 1]);
+        apply_odin_options(settings); /* (the resolution goes by the players) */
         if (most > 1)
             SwanStationPS5_log("host: %d linked cabinet(s), up to %d for this game", players, most);
     }

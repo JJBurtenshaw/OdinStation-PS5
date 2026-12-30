@@ -951,7 +951,7 @@ void Gaelco3dBoard::draw_at(odin::PictureRect place, unsigned window_w, unsigned
 constexpr unsigned LINKED_MOST = 4, LINKED_GAP = 4;
 
 /* The most cabinets of a set that are linked on a split screen, 1 for none. Not each game's other versions: their
- * settings may be kept elsewhere. radikalb and surfplnt are still to be tried with their ROMs, before a release */
+ * settings may be kept elsewhere */
 static unsigned most_linked(const std::string &set)
 {
 	static const std::pair<const char *, unsigned> sets[] = { { "speedup", LINKED_MOST }, { "radikalb", 2 }, { "surfplnt", 2 },
@@ -2481,17 +2481,16 @@ void LinkedBoard::run_frame()
 	if (build_again) {
 		build_again = has_run = false;
 		taken_scale = 0;
-		std::vector<std::unique_ptr<Cabinet>> old;
-		old.swap(cabinets);
-		for (const auto &cabinet : old) {
+		for (const auto &cabinet : cabinets) {
 			cabinet->save_kept("");
 			cabinet->attach_renderer(nullptr);
 		}
-		if (!build()) { /* (it was built from the same files before) */
+		/* The old ones go first: two sets of them would ask for twice the memory for their code */
+		cabinets.clear();
+		if (!build()) { /* (never: the same files made them before) */
 			say(RETRO_LOG_ERROR, "linked cabinets: the machines couldn't be built again");
-			cabinets.swap(old);
+			std::abort();
 		}
-		old.clear();
 		for (const auto &cabinet : cabinets)
 			cabinet->attach_renderer(card);
 		for (auto &sound : waiting)
