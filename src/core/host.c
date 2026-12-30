@@ -2136,6 +2136,9 @@ static void apply_odin_options(const Settings *s)
     const int scale = s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
     set_option("odin_internal_resolution", scales[scale - 1]);
     set_option("odin_flat_2d", flats[(unsigned)s->odin_flat % 3]);
+    /* linked cabinets on a split screen (LinkedBoard), read as a game starts */
+    static const char *const linked[] = {"1", "2", "3", "4"};
+    set_option("odin_linked_players", linked[(unsigned)s->odin_linked % 4]);
 }
 #endif
 

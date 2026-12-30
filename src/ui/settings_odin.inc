@@ -26,9 +26,12 @@ static const Row ODIN_AIM[] = {
     STATION_CROSSHAIR_ROWS,
 };
 
+/* Linked cabinets (the core's LinkedBoard, odin_linked_players) */
+static const char *const ODIN_LINKED[] = {"Off", "2 players", "3 players", "4 players"};
+
 static const Row ODIN_PLAYERS[] = {
-    {NULL, "Multitap", "Up to 4 players, each with a PS5 controller: the test core shows every player's buttons.",
-     K_TOGGLE, APPLY_NEXT_GAME, SP_NONE, false, BOOL_FIELD(multitap), OFF_ON, 2, 0, NULL},
+    {NULL, "Split screen", "Speed Up (version 2.20) on linked cabinets: 2 to 4 players race each other, each with a controller and a part of the screen. Everyone puts in a coin with their own {Touchpad} and presses {Options}. Save states are off while it is on.",
+     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(odin_linked), ODIN_LINKED, 4, 0, NULL},
 };
 
 /* the launch: a disc's (SwanStationPS5's rows) and a cartridge's (the snap case and box tests), each on its own */

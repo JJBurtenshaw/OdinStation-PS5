@@ -212,6 +212,8 @@ static bool config_apply(Settings *s, const char *path)
             s->odin_res = atoi(value) >= 0 && atoi(value) <= 4 ? atoi(value) : 0;
         else if (strcmp(key, "odin_flat") == 0)
             s->odin_flat = atoi(value) >= 0 && atoi(value) < 3 ? atoi(value) : 0;
+        else if (strcmp(key, "odin_linked") == 0)
+            s->odin_linked = atoi(value) >= 0 && atoi(value) < 4 ? atoi(value) : 0;
         else if (strcmp(key, "wheel") == 0)
             s->wheel = as_bool(value);
         else if (strcmp(key, "wheel_turn") == 0)
@@ -811,6 +813,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_ODIN)
     fprintf(f, "odin_scale=%d\nodin_flat=%d\n", s->odin_res, s->odin_flat);
+    fprintf(f, "odin_linked=%d\n", s->odin_linked);
     fprintf(f, "wheel=%d\nwheel_turn=%d\nwheel_strength=%d\nwheel_flip=%d\n", s->wheel, s->wheel_turn, s->wheel_force * 5,
             s->wheel_flip);
 #endif

@@ -17,7 +17,7 @@
  *
  * Football Power's and Gaelco Football's balls are kicked with the right stick (Odin's BallKick, read_controls).
  * The cabinets shake the DualSense as Odin shakes a gamepad (Rumble). A racing wheel drives the games with a steering
- * wheel or a handlebar, turned by their own motor (Wheel). Not yet: the cabinet link.
+ * wheel or a handlebar, turned by their own motor (Wheel). Linked cabinets share the screen (LinkedBoard).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -108,6 +108,7 @@ void say(enum retro_log_level level, const char *format, ...)
 }
 
 constexpr unsigned COIN_FRAMES = 6; /* a coin pulse, as Odin's */
+constexpr int START_FRAMES = 4; /* a linked cabinet's Start, at the least */
 
 /* How the 3D is drawn, from the host's options (Settings > Display): so many times finer than the board, and how the
  * pieces flat to the screen (the HUD, its text) are drawn then (Odin's upscale_mode) */
@@ -172,6 +173,11 @@ struct Board {
 		std::span<const int16_t> shaker;
 	};
 	virtual Feel feel() { return {}; }
+	/* The machines behind the board: linked cabinets on a split screen are several, each with a player's controls and
+	 * shakes of its own (LinkedBoard) */
+	virtual unsigned machines() const { return 1; }
+	virtual Board &machine(unsigned) { return *this; }
+	double aspect = 4.0 / 3.0;
 	unsigned width = 0, height = 0;
 	double fps = 60, sample_rate = 44100;
 	/* The cabinet's own pins: the coin, SERVICE and TEST */
@@ -184,6 +190,10 @@ struct Gaelco3dBoard final : Board {
 	~Gaelco3dBoard() override;
 	void reset() override { board->reset(); }
 	void run_frame() override;
+	/* run_frame's two halves: the board's frame (true: the card is to draw it), which any thread may run, and its scene
+	 * on the card */
+	bool run_machine();
+	void draw_scene();
 	/* Above 1x the card draws the fields (Odin's gaelco3d_play.cpp); a game started at 1x asks for no card */
 	bool draws_on_gpu() const override { return look.scale > 1; }
 	void attach_renderer(odin::HostGraphics *graphics) override;
@@ -537,6 +547,8 @@ struct Rumble {
 	unsigned wheel_move = 0;
 	std::array<std::array<uint16_t, 2>, 2> sent{};
 	bool any = false;
+	unsigned first = 0; /* the pad of the cabinet's first player: linked cabinets have one each */
+	unsigned seats = 2;
 	unsigned percent = 100; /* how much of the shake reaches the pad, before the host's own setting (Vibration) */
 
 	void start(const Game &game)
@@ -569,13 +581,13 @@ struct Rumble {
 		 * word (plat_rumble), so the game menu stills them */
 		if (!rumble_if.set_rumble_state || (sent[port][0] == heavy && sent[port][1] == light && !heavy && !light))
 			return;
-		rumble_if.set_rumble_state(port, RETRO_RUMBLE_STRONG, heavy);
-		rumble_if.set_rumble_state(port, RETRO_RUMBLE_WEAK, light);
+		rumble_if.set_rumble_state(first + port, RETRO_RUMBLE_STRONG, heavy);
+		rumble_if.set_rumble_state(first + port, RETRO_RUMBLE_WEAK, light);
 		sent[port] = { heavy, light };
 	}
 	void stop()
 	{
-		for (unsigned port = 0; port < 2; port++)
+		for (unsigned port = 0; port < seats; port++)
 			set(port, 0, 0);
 	}
 	/* steering: player 1's (the left stick across), 0 to 65535. While they drive with a racing wheel, their pad is
@@ -612,14 +624,14 @@ struct Rumble {
 		const uint16_t felt_heavy = own_shake ? std::max(felt, own_shake->heavy) / FELT_STEP * FELT_STEP : felt;
 		const uint16_t felt_light = own_shake ? std::max(felt, own_shake->light) / FELT_STEP * FELT_STEP : felt;
 
-		for (unsigned player = 0; player < 2; player++) {
+		for (unsigned player = 0; player < seats; player++) {
 			unsigned level = 0;
 			for (const odin::GameOutput &output : outputs)
 				if (output.role == odin::GameOutput::Role::RUMBLE && output.player == player && on(output))
 					level = std::max<unsigned>(
 					    level, output.output <= feel.levels.size() ? feel.levels[output.output - 1] : 255u);
 			const uint16_t driven = static_cast<uint16_t>(RUMBLE * level / 255 / FELT_STEP * FELT_STEP);
-			if (!player && wheel.on) {
+			if (!first && !player && wheel.on) {
 				set(player, 0, 0);
 				continue;
 			}
@@ -632,15 +644,26 @@ struct Rumble {
 struct Running {
 	Game game;
 	std::unique_ptr<Board> board;
-	unsigned coin = 0;
-	bool coin_was = false;
+	std::array<unsigned, 4> coin{}; /* of each machine */
+	std::array<bool, 4> coin_was{};
+	/* linked cabinets' Start, a frame apart from each other's (start_pressed) */
+	struct Start {
+		bool was = false, waits = false;
+		int left = 0;
+	};
+	std::array<Start, 4> starts{};
+	bool start_taken = false; /* a machine was given its Start in this frame */
 	std::vector<uint32_t> frame; /* XRGB8888 */
 	std::string state_path;      /* the scratch file of earlier builds' states, removed when the game ends */
 	/* each player's kick of the ball (a football cabinet's): the right stick, as Odin's gamepad kicks it */
 	std::array<std::optional<odin::BallKick>, 2> kicks;
 	bool balls = false;
-	Rumble rumble;
-	~Running() { rumble.stop(); }
+	std::vector<Rumble> rumbles; /* of each machine */
+	~Running()
+	{
+		for (Rumble &rumble : rumbles)
+			rumble.stop();
+	}
 };
 
 std::unique_ptr<Running> running;
@@ -807,21 +830,265 @@ void Gaelco3dBoard::attach_renderer(odin::HostGraphics *graphics)
 /* A frame as gaelco3d_play.cpp runs it: above 1x the card draws the field, else the board its own picture */
 void Gaelco3dBoard::run_frame()
 {
-	const bool fine = look.scale > 1 && screen;
-	board->set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE, false);
-	board->run_frame();
-	if (!fine) {
+	if (!run_machine()) {
 		leave_card(on_card);
 		return;
 	}
-	const odin::Gaelco3dScene scene = board->take_scene();
 	gpu_clock.begin();
+	draw_scene();
+	screen->show(false);
+	on_card = true;
+}
+
+bool Gaelco3dBoard::run_machine()
+{
+	const bool fine = look.scale > 1 && screen;
+	board->set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE, false);
+	board->run_frame();
+	return fine;
+}
+
+void Gaelco3dBoard::draw_scene()
+{
+	const odin::Gaelco3dScene scene = board->take_scene();
 	if (scene.roms) {
 		screen->size();
 		screen->drawing->draw_gaelco3d(scene);
 	}
-	screen->show(false);
-	on_card = true;
+}
+
+/* Linked cabinets on a split screen, two side by side, three or four in two rows: a Gaelco 3D machine for each player, all running the same game, their
+ * link's cables joined in memory (cores/odin/patches/linked-cabinets.patch). A frame runs them side by side, a thread
+ * each; then, with none running, the words they sent go on to the next cabinet, and their pictures are drawn one after
+ * the other. As Supermodel-PS5's CLinkedModel3.
+ *
+ * A cabinet's place in the link is a setting in its EEPROM (Game::Link). The first machine's EEPROM is kept, in a file of
+ * its own (<saves>/<set>/linked.bin, at first the single machine's), and every machine starts from it with its own place
+ * put in. A game that has kept no settings yet writes them first; then the machines start again. */
+struct LinkedBoard final : Board {
+	static constexpr unsigned MOST = 4, GAP = 4; /* the black line between two pictures, in the board's pixels */
+	static constexpr unsigned SETTLED = 60;      /* frames the settings have been there before the machines restart */
+
+	LinkedBoard(const Game &game, const std::string &saves, unsigned players);
+	~LinkedBoard() override;
+	void reset() override;
+	void run_frame() override;
+	bool draws_on_gpu() const override { return look.scale > 1; }
+	void attach_renderer(odin::HostGraphics *graphics) override;
+	bool drew() const override { return on_card; }
+	const std::vector<uint32_t> &picture() const override { return joined; }
+	const std::vector<int16_t> &sound() const override { return mixed; }
+	/* what is on its way between the cabinets is in no state */
+	bool save_state(const std::string &) override { return false; }
+	bool load_state(const std::string &) override { return false; }
+	void set_switches(const std::array<uint16_t, 4> &) override {} /* (each machine's own) */
+	void set_analog(const std::array<uint8_t, 4> &) override {}
+	Feel feel() override { return cabinets[0]->feel(); }
+	unsigned machines() const override { return static_cast<unsigned>(cabinets.size()); }
+	Board &machine(unsigned n) override { return *cabinets[n]; }
+
+private:
+	bool take_places();
+	unsigned columns() const { return 2; }
+	unsigned rows() const { return machines() > 2 ? 2 : 1; }
+	void join_pictures();
+	void mix();
+
+	Game::Link link;
+	std::string kept;
+	std::vector<std::unique_ptr<Gaelco3dBoard>> cabinets;
+	std::vector<odin::GaelcoLink *> cables;
+	std::vector<std::unique_ptr<odin::Worker>> threads; /* of the second machine on: the first runs on the caller's */
+	std::vector<uint32_t> joined;
+	std::vector<std::vector<int16_t>> waiting; /* each machine's sound not mixed yet */
+	std::vector<int16_t> mixed;
+	bool placed = false, on_card = false;
+	unsigned settled = 0;
+	/* for the log */
+	std::vector<uint64_t> board_us;
+	uint64_t total_us = 0, worst_us = 0, frames = 0;
+};
+
+LinkedBoard::LinkedBoard(const Game &game, const std::string &saves, unsigned players) : link(game.link)
+{
+	const std::string alone = kept_path(game, saves);
+	std::error_code error;
+	if (!alone.empty()) {
+		kept = std::filesystem::path(alone).parent_path().string() + "/linked.bin";
+		if (!std::filesystem::exists(kept, error))
+			std::filesystem::copy_file(alone, kept, error);
+	}
+	for (unsigned i = 0; i < players; i++) {
+		cabinets.push_back(std::make_unique<Gaelco3dBoard>(game, "")); /* (keeps nothing itself) */
+		if (!kept.empty())
+			cabinets[i]->board->load_kept(kept);
+		cables.push_back(&cabinets[i]->board->set_memory_link(i + 1));
+		if (i)
+			threads.push_back(std::make_unique<odin::Worker>());
+	}
+	for (unsigned i = 0; i < players; i++)
+		cables[i]->join(*cables[(i + 1) % players]);
+	waiting.resize(players);
+	board_us.resize(players);
+	const Gaelco3dBoard &first = *cabinets[0];
+	width = first.width * columns() + GAP * (columns() - 1);
+	height = first.height * rows() + GAP * (rows() - 1);
+	/* each picture 4:3, whatever its pixels */
+	aspect = 4.0 / 3.0 * width / first.width * first.height / height;
+	fps = first.fps;
+	sample_rate = first.sample_rate;
+	joined.assign(size_t{ width } * height, 0xFF000000u);
+	reset();
+	say(RETRO_LOG_INFO, "linked cabinets: %u machines on a split screen, %s", players,
+	    placed ? "each with its place in the link" : "their places set once the game has kept its settings");
+}
+
+LinkedBoard::~LinkedBoard()
+{
+	threads.clear();
+	if (!kept.empty())
+		cabinets[0]->board->save_kept(kept);
+}
+
+/* Each machine's place in the link, in its EEPROM; false when the game has kept no settings there yet */
+bool LinkedBoard::take_places()
+{
+	for (unsigned i = 0; i < machines(); i++)
+		if (!cabinets[i]->board->set_eeprom_setting(link.seat_byte, link.seat_shift, link.seat_bits,
+		                                            static_cast<uint8_t>(link.seat_first + i)))
+			return false;
+	return true;
+}
+
+void LinkedBoard::reset()
+{
+	placed = take_places();
+	settled = 0;
+	for (auto &cabinet : cabinets)
+		cabinet->board->reset();
+}
+
+void LinkedBoard::run_frame()
+{
+	using clock = std::chrono::steady_clock;
+	const auto us = [](clock::duration d) {
+		return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(d).count());
+	};
+	if (!placed) {
+		settled = take_places() ? settled + 1 : 0;
+		if (settled >= SETTLED) {
+			say(RETRO_LOG_INFO, "linked cabinets: the game has kept its settings, the machines start again linked");
+			reset();
+		}
+	}
+
+	bool fine = true;
+	const auto run = [this, &us](unsigned i) {
+		const auto from = clock::now();
+		cabinets[i]->run_machine();
+		board_us[i] = us(clock::now() - from);
+	};
+	const auto began = clock::now();
+	for (unsigned i = 1; i < machines(); i++)
+		threads[i - 1]->post([&run, i] { run(i); });
+	run(0);
+	for (auto &thread : threads)
+		thread->wait();
+	const uint64_t took = us(clock::now() - began);
+
+	/* None runs now */
+	for (odin::GaelcoLink *cable : cables)
+		cable->pass_on();
+	for (const auto &cabinet : cabinets)
+		fine = fine && look.scale > 1 && cabinet->screen;
+	if (fine) {
+		const unsigned s = look.scale, gap = GAP * s, across = odin::SCREEN_WIDTH * s, down = odin::SCREEN_HEIGHT * s;
+		const unsigned w = across * columns() + gap * (columns() - 1), h = down * rows() + gap * (rows() - 1);
+		gpu_clock.begin();
+		vk_card->clear(vk_card->commands(), vk_card->window_image(w, h), VkClearColorValue{ { 0.0f, 0.0f, 0.0f, 1.0f } });
+		for (unsigned i = 0; i < machines(); i++) {
+			SceneScreen &screen = *cabinets[i]->screen;
+			cabinets[i]->draw_scene();
+			screen.drawing->keep_window = true;
+			if (screen.drawn)
+				screen.drawing->present({ i % columns() * (across + gap), i / columns() * (down + gap), across, down }, w, h);
+		}
+		on_card = true;
+	} else {
+		leave_card(on_card);
+		join_pictures();
+	}
+	mix();
+
+	total_us += took;
+	worst_us = std::max(worst_us, took);
+	if (++frames == 240) {
+		std::string each;
+		for (const uint64_t one : board_us)
+			each += (each.empty() ? "" : ", ") + std::to_string(one / 1000) + "." + std::to_string(one / 100 % 10);
+		say(RETRO_LOG_INFO, "linked cabinets: %.1f ms a frame for all %u machines (worst %.1f), the last one: %s",
+		    static_cast<double>(total_us) / 240e3, machines(), static_cast<double>(worst_us) / 1e3, each.c_str());
+		total_us = worst_us = frames = 0;
+	}
+}
+
+void LinkedBoard::attach_renderer(odin::HostGraphics *graphics)
+{
+	on_card = false;
+	for (auto &cabinet : cabinets)
+		cabinet->attach_renderer(graphics);
+}
+
+void LinkedBoard::join_pictures()
+{
+	const unsigned each = cabinets[0]->width, high = cabinets[0]->height;
+	for (unsigned i = 0; i < machines(); i++) {
+		const std::vector<uint32_t> &from = cabinets[i]->picture();
+		if (from.size() < size_t{ each } * high)
+			continue;
+		const size_t at = size_t{ i / columns() } * (high + GAP) * width + i % columns() * (each + GAP);
+		for (unsigned y = 0; y < high; y++)
+			std::copy_n(from.begin() + size_t{ y } * each, each, joined.begin() + static_cast<std::ptrdiff_t>(at + size_t{ y } * width));
+	}
+}
+
+/* Every machine's sound together, quieter with more of them (Supermodel-PS5's level): in a race they play the same
+ * music, which adds up fully, over engines that don't */
+void LinkedBoard::mix()
+{
+	size_t ready = SIZE_MAX;
+	for (unsigned i = 0; i < machines(); i++) {
+		const std::vector<int16_t> &sound = cabinets[i]->sound();
+		waiting[i].insert(waiting[i].end(), sound.begin(), sound.end());
+		ready = std::min(ready, waiting[i].size() & ~size_t{ 1 });
+	}
+	const float level = std::pow(static_cast<float>(machines()), -0.75f);
+	mixed.resize(ready);
+	for (size_t n = 0; n < ready; n++) {
+		int sum = 0;
+		for (const auto &sound : waiting)
+			sum += sound[n];
+		mixed[n] = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(static_cast<float>(sum) * level)), -32768, 32767));
+	}
+	for (auto &sound : waiting)
+		sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(ready));
+}
+
+/* The players the host asks for on linked cabinets (Settings > Controls > Split screen): 1 for the game alone. Only
+ * the sets it has been tried with. */
+static unsigned linked_players(const Game &game)
+{
+	retro_variable asked{ "odin_linked_players", nullptr };
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &asked) || !asked.value)
+		return 1;
+	const unsigned players = static_cast<unsigned>(std::clamp(std::atoi(asked.value), 1, static_cast<int>(LinkedBoard::MOST)));
+	if (players < 2 || !game.link.cabinets)
+		return 1;
+	if (game.name != "speedup") {
+		say(RETRO_LOG_WARN, "%s: no split screen yet, one machine alone", game.name.c_str());
+		return 1;
+	}
+	return std::min(players, game.link.cabinets);
 }
 
 RollextBoard::~RollextBoard()
@@ -989,6 +1256,11 @@ std::optional<unsigned> role_button(Role role)
  * motion sensor, src/controls.c) */
 static unsigned port_device[2] = { RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD };
 
+/* The pad of the machine whose controls are read: linked cabinets have a player each (read_controls) */
+static unsigned machine_pad;
+
+static unsigned port_of(const GameControl &control) { return machine_pad + (control.player & 1); }
+
 static bool gun_in(unsigned port)
 {
 	return port < 2 && (port_device[port] & RETRO_DEVICE_MASK) == RETRO_DEVICE_LIGHTGUN;
@@ -1045,7 +1317,7 @@ static bool trigger_of_another(const GameControl &control, unsigned id)
 
 bool control_pressed(const GameControl &control)
 {
-	const unsigned port = control.player & 1;
+	const unsigned port = port_of(control);
 	/* a cabinet's volume buttons are on no pad button: Rolling Extreme's list puts them on the D-pad, which the left
 	 * stick presses too, and D-pad up is TEST (with Enable Test Menu on) */
 	if (control.id.rfind("volume", 0) == 0)
@@ -1099,8 +1371,8 @@ std::map<std::string, GearLever> gears;
 
 static unsigned gear_position(const GameControl &control)
 {
-	GearLever &lever = gears[std::to_string(control.player) + control.id];
-	const unsigned port = control.player & 1;
+	GearLever &lever = gears[std::to_string(port_of(control)) + control.id];
+	const unsigned port = port_of(control);
 	const bool up = pressed(port, RETRO_DEVICE_ID_JOYPAD_R), down = pressed(port, RETRO_DEVICE_ID_JOYPAD_L);
 	if (down && !lever.down_was && lever.at > 0)
 		lever.at--;
@@ -1400,7 +1672,7 @@ extern "C" int retro_odinstation_lines(void)
  * from its centre, a pedal from released, turned over when the control's low end is the axis's far one */
 uint16_t channel(const GameControl &control)
 {
-	const unsigned port = control.player & 1;
+	const unsigned port = port_of(control);
 	const bool over = GameControl::turned_over(control.low);
 	const auto stick = [&](unsigned index, unsigned id) {
 		const int value = input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
@@ -2065,28 +2337,52 @@ void HikaruBoard::Pad::read_inputs(odin::CabinetInputs &in)
 	}
 }
 
+/* A linked cabinet's Start. The machines run in step to the cycle, which real cabinets never do: two that are started in
+ * the same frame call each other at the same moment, over and over, and Speed Up stays on its circuit selection for
+ * good. So one machine a frame sees a new press; another's waits for the next frame, and is held long enough to be seen. */
+bool start_pressed(Running &r, unsigned machine, bool down)
+{
+	Running::Start &start = r.starts[machine];
+	if (down && !start.was)
+		start.waits = true;
+	start.was = down;
+	if (start.waits) {
+		if (r.start_taken)
+			return false;
+		start.waits = false;
+		start.left = START_FRAMES;
+		r.start_taken = true;
+	}
+	if (start.left > 0) {
+		start.left--;
+		return true;
+	}
+	return down;
+}
+
 /* The cabinet's switches and ADC channels from the two pads (Odin's Gaelco3dGame::read_controls, without the balls).
  * Select drops a coin, D-pad up is TEST and D-pad down SERVICE (TestButton, with Enable Test Menu on). */
-void read_controls(Running &r)
+void read_machine(Running &r, Board &board, unsigned machine)
 {
+	const bool alone = r.board->machines() == 1;
 	std::array<uint16_t, 4> switches{};
 	std::array<uint8_t, 4> analog{ 0x80, 0x80, 0x80, 0x80 };
 	const auto close = [&](PortSwitch pin) { switches[pin.group] = static_cast<uint16_t>(switches[pin.group] | 1u << pin.bit); };
 
-	input_poll_cb();
-	const bool coin = pressed(0, RETRO_DEVICE_ID_JOYPAD_SELECT) || pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT);
-	if (coin && !r.coin_was)
-		r.coin = COIN_FRAMES;
-	r.coin_was = coin;
-	if (r.coin > 0) {
-		close(r.board->coin);
-		r.coin--;
+	const bool coin = pressed(machine, RETRO_DEVICE_ID_JOYPAD_SELECT) ||
+	                  (alone && pressed(1, RETRO_DEVICE_ID_JOYPAD_SELECT));
+	if (coin && !r.coin_was[machine])
+		r.coin[machine] = COIN_FRAMES;
+	r.coin_was[machine] = coin;
+	if (r.coin[machine] > 0) {
+		close(board.coin);
+		r.coin[machine]--;
 	}
 	bool service = false;
-	if (test_button.frame(service))
-		close(r.board->test);
+	if (machine == 0 && test_button.frame(service)) /* (linked: the first cabinet's, whose settings the others take) */
+		close(board.test);
 	if (service)
-		close(r.board->service);
+		close(board.service);
 	for (const GameControl &control : r.game.controls) {
 		/* a gear lever on one pin (Speed Up's): closed in the positions that have a switch */
 		if (control.type == GameControl::Type::POSITIONS) {
@@ -2095,8 +2391,13 @@ void read_controls(Running &r)
 				close(*control.port);
 			continue;
 		}
-		if (control.port && control.type != GameControl::Type::ANALOG && control_pressed(control))
-			close(*control.port);
+		if (control.port && control.type != GameControl::Type::ANALOG) {
+			bool down = control_pressed(control);
+			if (!alone && control.role == Role::START)
+				down = start_pressed(r, machine, down);
+			if (down)
+				close(*control.port);
+		}
 		if (control.span)
 			analog[control.analog & 3] = adc(*control.span, channel(control));
 	}
@@ -2120,18 +2421,30 @@ void read_controls(Running &r)
 		std::array<bool, 2> kicked{};
 		for (unsigned p = 0; p < 2; p++) {
 			if (!r.kicks[p])
-				r.kicks[p].emplace(r.board->make_kick());
+				r.kicks[p].emplace(board.make_kick());
 			if (has[p])
 				r.kicks[p]->read(side[p], forward[p]);
 			sensors[p] = r.kicks[p]->sensors();
 			kicked[p] = r.kicks[p]->kicked();
 		}
-		r.board->set_balls(sensors, kicked);
+		board.set_balls(sensors, kicked);
 	}
 	for (const unsigned ch : r.game.grounded_analog)
 		analog[ch & 3] = 0;
-	r.board->set_switches(switches);
-	r.board->set_analog(analog);
+	board.set_switches(switches);
+	board.set_analog(analog);
+}
+
+/* Every machine's controls: linked cabinets have a pad each */
+void read_controls(Running &r)
+{
+	input_poll_cb();
+	r.start_taken = false;
+	for (unsigned i = 0; i < r.board->machines(); i++) {
+		machine_pad = i;
+		read_machine(r, r.board->machine(i), i);
+	}
+	machine_pad = 0;
 }
 
 std::string folder_of(const std::string &path)
@@ -2276,9 +2589,10 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info *info)
 	info->geometry.base_width = board ? board->width : Gaelco3d::WIDTH;
 	info->geometry.base_height = board ? board->height : Gaelco3d::HEIGHT;
 	/* room for every internal resolution, so that changing it asks the host for nothing */
-	info->geometry.max_width = odin::SCREEN_WIDTH * Look::MOST;
-	info->geometry.max_height = odin::SCREEN_HEIGHT * Look::MOST;
-	info->geometry.aspect_ratio = 4.0f / 3.0f;
+	const unsigned machines = board ? board->machines() : 1;
+	info->geometry.max_width = (odin::SCREEN_WIDTH * (machines > 1 ? 2 : 1) + (machines > 1 ? LinkedBoard::GAP : 0)) * Look::MOST;
+	info->geometry.max_height = (odin::SCREEN_HEIGHT * (machines > 2 ? 2 : 1) + (machines > 2 ? LinkedBoard::GAP : 0)) * Look::MOST;
+	info->geometry.aspect_ratio = board ? static_cast<float>(board->aspect) : 4.0f / 3.0f;
 	info->timing.fps = board ? board->fps : 60.0;
 	info->timing.sample_rate = board ? board->sample_rate : Gaelco3d::SOUND_RATE;
 }
@@ -2450,6 +2764,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		r->board = std::make_unique<PmxBoard>(r->game, saves);
 	else if (odin::rollext_machine(r->game.machine))
 		r->board = std::make_unique<RollextBoard>(r->game, saves);
+	else if (const unsigned players = linked_players(r->game); players > 1)
+		r->board = std::make_unique<LinkedBoard>(r->game, saves, players);
 	else
 		r->board = std::make_unique<Gaelco3dBoard>(r->game, saves);
 	for (const GameControl &control : r->game.controls)
@@ -2475,7 +2791,12 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 	running = std::move(r);
 	if (!rumble_if.set_rumble_state)
 		environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble_if);
-	running->rumble.start(running->game);
+	running->rumbles.resize(running->board->machines());
+	for (unsigned i = 0; i < running->rumbles.size(); i++) {
+		running->rumbles[i].start(running->game);
+		running->rumbles[i].first = i;
+		running->rumbles[i].seats = running->rumbles.size() > 1 ? 1 : 2;
+	}
 	say(RETRO_LOG_INFO, "%s (%s) started", running->game.title.c_str(), running->game.machine.c_str());
 	return true;
 }
@@ -2529,8 +2850,9 @@ RETRO_API void retro_run(void)
 	r.board->run_frame();
 	const Board::Feel feel = r.board->feel();
 	wheel.frame(r.game, feel);
-	r.rumble.frame(feel,
-	               input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) + 32768);
+	for (unsigned i = 0; i < r.rumbles.size(); i++)
+		r.rumbles[i].frame(i ? r.board->machine(i).feel() : feel,
+		                   input_state_cb(i, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X) + 32768);
 	const auto out_at = clock::now();
 	if (r.board->drew() && r.board->handed_over())
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, vk_card->window_image().w, vk_card->window_image().h, 0);

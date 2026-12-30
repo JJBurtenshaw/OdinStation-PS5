@@ -188,7 +188,7 @@ make SYSTEM=odin                 # dist/PPSA98649/ and dist/OdinStation-PS5-v<ve
 
 ## Not done yet
 
-- The cabinet link (two cabinets playing together).
+- The cabinet link in games other than Speed Up (Settings > Controls > Split screen).
 - The cabinets' volume buttons are left off on purpose.
 
 ## Credits and licences

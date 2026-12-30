@@ -1,0 +1,118 @@
+--- a/src/odin/host/renderer/hikaru/drawing.hpp
++++ b/src/odin/host/renderer/hikaru/drawing.hpp
+@@ -292,6 +292,9 @@
+ 	 * pixel for pixel at its size, else each pixel the mean of what it
+ 	 * covers; through the filter if there is one */
+ 	virtual void present(PictureRect rect, unsigned window_w, unsigned window_h) = 0;
++	/* OdinStation: present leaves the rest of the window as it is (a split
++	 * screen: another machine's picture is there) */
++	bool keep_window = false;
+ 	virtual HostPicture frame_picture() const = 0;
+ 	/* Draws a Neon 250 scene (pmx_gl.cpp) as the frame's picture, at the
+ 	 * picture scale, with that texture anisotropy */
+--- a/src/odin/host/renderer/hikaru/vk/pictures_vk.cpp
++++ b/src/odin/host/renderer/hikaru/vk/pictures_vk.cpp
+@@ -306,7 +306,7 @@
+ 	const VkCommandBuffer cb = m_card.commands();
+ 	vk::Image &window = m_card.window_image(window_w, window_h);
+ 	const int32_t x = static_cast<int32_t>(rect.x), y = static_cast<int32_t>(rect.y);
+-	const bool around = w != window_w || h != window_h;
++	const bool around = !keep_window && (w != window_w || h != window_h);
+ 	/* The frame through the presentation into an image, in that rectangle */
+ 	const auto through = [&](vk::Image &to, const VkRect2D &area, const PresentPush &push, VkAttachmentLoadOp load) {
+ 		m_card.barrier(cb, m_frame, vk::SAMPLED);
+--- a/src/odin/machine/boards/atvtrack/atvtrack.cpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.cpp
+@@ -1188,10 +1188,22 @@
+ 
+ void GaelcoLink::send(uint16_t word)
+ {
+-	if (m_cable)
++	if (m_next)
++		m_outbox.push_back(word);
++	else if (m_cable)
+ 		m_cable->send({ { static_cast<uint8_t>(word), static_cast<uint8_t>(word >> 8) }, 0, 0 });
+ }
+ 
++void GaelcoLink::pass_on()
++{
++	if (!m_next)
++		return;
++	const std::lock_guard<std::mutex> hold(m_next->m_inbox_lock);
++
++	m_next->m_inbox.insert(m_next->m_inbox.end(), m_outbox.begin(), m_outbox.end());
++	m_outbox.clear();
++}
++
+ std::optional<uint16_t> GaelcoLink::take()
+ {
+ 	const std::lock_guard<std::mutex> hold(m_inbox_lock);
+@@ -1210,6 +1222,7 @@
+ 	const std::lock_guard<std::mutex> hold(m_inbox_lock);
+ 
+ 	m_inbox.clear();
++	m_outbox.clear();
+ }
+ 
+ void GaelcoLink::arrive(std::vector<uint8_t> data, uint64_t, uint64_t)
+--- a/src/odin/machine/boards/atvtrack/atvtrack.hpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.hpp
+@@ -60,11 +60,19 @@
+ 	/* The cable of `link` (Board::RING), for `game`: ok() false when its
+ 	 * port cannot be opened */
+ 	GaelcoLink(const std::string &game, const NetLinkSettings &link);
++	/* OdinStation: a link in memory, to a cabinet of the same program
++	 * (join, then pass_on between the frames) */
++	GaelcoLink() = default;
+ 	~GaelcoLink() override;
+ 	GaelcoLink(const GaelcoLink &) = delete;
+ 	GaelcoLink &operator=(const GaelcoLink &) = delete;
+ 
+-	bool ok() const { return m_cable != nullptr; }
++	bool ok() const { return m_cable != nullptr || m_next != nullptr; }
++	void join(GaelcoLink &next) { m_next = &next; }
++	/* The words sent in the last frame come to the next cabinet: called
++	 * for each of them with none running, so that what a cabinet reads
++	 * does not hang on which thread is ahead */
++	void pass_on();
+ 	/* The cabinet on each side plugged in (any thread) */
+ 	bool previous_linked() const { return m_cable && m_cable->previous_linked(); }
+ 	bool next_linked() const { return m_cable && m_cable->next_linked(); }
+@@ -76,6 +84,8 @@
+ 
+ private:
+ 	std::unique_ptr<NetCable> m_cable;
++	GaelcoLink *m_next = nullptr;
++	std::vector<uint16_t> m_outbox;
+ 	std::mutex m_inbox_lock;
+ 	std::deque<uint16_t> m_inbox;
+ };
+--- a/src/odin/machine/boards/gaelco3d/gaelco3d.cpp
++++ b/src/odin/machine/boards/gaelco3d/gaelco3d.cpp
+@@ -1208,6 +1208,15 @@
+ 	}
+ }
+ 
++GaelcoLink &
++Gaelco3d::set_memory_link(unsigned cabinet)
++{
++	m_link_failed = false;
++	m_cabinet = std::min(cabinet, 15u);
++	m_link = std::make_unique<GaelcoLink>();
++	return *m_link;
++}
++
+ bool
+ Gaelco3d::set_link(const NetLinkSettings &link)
+ {
+--- a/src/odin/machine/boards/gaelco3d/gaelco3d.hpp
++++ b/src/odin/machine/boards/gaelco3d/gaelco3d.hpp
+@@ -189,6 +189,8 @@
+ 	void set_verbose(bool verbose) { m_verbose = verbose; }
+ 
+ 	bool set_link(const NetLinkSettings &link);
++	/* OdinStation: linked in memory, as this cabinet (1 the first) */
++	GaelcoLink &set_memory_link(unsigned cabinet);
+ 	const GaelcoLink *link() const { return m_link.get(); }
+ 	bool link_failed() const { return m_link_failed; }
+ 

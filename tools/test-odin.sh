@@ -47,6 +47,7 @@ own_test() { # a test that takes the core's file in whole
 # The racing wheel: which games take it, what they read and feel
 own_test odin_wheel_test
 "$out/odin_wheel_test" "$assets/odin-games.json"
+own_test odin_link_test # built here; it runs with a game: build/odin-pc/odin_link_test (its head says how)
 own_test odin_scale_test
 status=0
 "$out/odin_scale_test" ${ODIN_PICTURES:+"$ODIN_PICTURES"} 2>"$out/odin_scale_test.log" || status=$?
