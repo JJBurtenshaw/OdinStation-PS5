@@ -9,7 +9,7 @@
 - **Settings > Controls > Racing wheel**: the rotation, the force, its direction, or the wheel off
 - **Split screen for 2 to 4 players in Speed Up**: a linked cabinet each, racing each other, with a controller each.
   Settings > Controls > Split screen is on Auto, as many players as controllers switched on when the game starts; choose
-  Off to play alone. Version 2.20 (`speedup.zip`); no save states in split screen
+  Off to play alone. Each player's triggers firm up like pedals. Version 2.20 (`speedup.zip`); no save states in split screen
 - **Rolling Extreme**: braking left with L2 no longer smashes right as well
 
 ## 1.1.0

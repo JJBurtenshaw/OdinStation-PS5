@@ -166,6 +166,13 @@ int main(int argc, char **argv)
 	            running->board->machines(), last_w, last_h, samples, loudest, static_cast<unsigned long long>(words),
 	            static_cast<unsigned long long>(sent), static_cast<double>(spent[spent.size() / 2]) / 1e3, static_cast<double>(spent[spent.size() * 99 / 100]) / 1e3);
 	const bool linked = running->board->machines() == 1 || sent > 0;
+	/* each player's own controller has the pedals' trigger effects, and no controller more */
+	bool pedals = true;
+	for (int port = 0; port < 4; port++)
+		if (retro_odinstation_has_pedals(port) != (port < static_cast<int>(running->board->machines()))) {
+			std::printf("controller %d: pedals %d\n", port + 1, retro_odinstation_has_pedals(port));
+			pedals = false;
+		}
 	retro_unload_game();
-	return linked ? 0 : 1;
+	return linked && pedals ? 0 : 1;
 }

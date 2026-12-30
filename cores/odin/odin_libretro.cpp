@@ -1618,14 +1618,18 @@ extern "C" int retro_odinstation_most_linked(const char *path)
 /* Whether the running game is linked cabinets on a split screen, which have no save states (the game menu) */
 extern "C" int retro_odinstation_linked(void) { return running && running->board->machines() > 1; }
 
-/* Whether the game has pedals (a gas or a brake on R2 / L2): Settings > Controls > Trigger effects, Automatic, firms
- * the triggers up like pedals in those games (src/controls.c) */
-extern "C" int retro_odinstation_has_pedals(void)
+/* Whether the player on this controller has pedals (a gas or a brake on R2 / L2): Settings > Controls > Trigger
+ * effects, Automatic, firms their triggers up like pedals (src/controls.c). Linked cabinets have a driver each */
+extern "C" int retro_odinstation_has_pedals(int port)
 {
-	if (!running)
+	if (!running || port < 0)
 		return 0;
+	const int machines = static_cast<int>(running->board->machines());
+	if (machines > 1 && port >= machines)
+		return 0;
+	const int player = machines > 1 ? 0 : port;
 	for (const GameControl &control : running->game.controls)
-		if (control.player == 0 && (control.role == Role::ACCEL || control.role == Role::BRAKE))
+		if (static_cast<int>(control.player) == player && (control.role == Role::ACCEL || control.role == Role::BRAKE))
 			return 1;
 	return 0;
 }
