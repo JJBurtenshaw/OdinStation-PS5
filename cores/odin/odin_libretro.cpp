@@ -1074,8 +1074,16 @@ void LinkedBoard::mix()
 		sound.erase(sound.begin(), sound.begin() + static_cast<std::ptrdiff_t>(ready));
 }
 
-/* The most cabinets of a set that are linked on a split screen, 1 for none: only the sets it has been tried with */
-static unsigned most_linked(const std::string &set) { return set == "speedup" ? LinkedBoard::MOST : 1; }
+/* The most cabinets of a set that are linked on a split screen, 1 for none. Not each game's other versions: their
+ * settings may be kept elsewhere. radikalb and surfplnt are still to be tried with their ROMs, before a release */
+static unsigned most_linked(const std::string &set)
+{
+	static const std::pair<const char *, unsigned> sets[] = { { "speedup", LinkedBoard::MOST }, { "radikalb", 2 }, { "surfplnt", 2 } };
+	for (const auto &[name, most] : sets)
+		if (set == name)
+			return most;
+	return 1;
+}
 
 /* The players the host asks for on linked cabinets (Settings > Controls > Split screen): 1 for the game alone */
 static unsigned linked_players(const Game &game)

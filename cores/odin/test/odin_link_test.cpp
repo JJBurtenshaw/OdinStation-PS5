@@ -6,6 +6,8 @@
  *
  * ODIN_TEST_SCALE=2 to 4: drawn on this PC's Vulkan at that internal resolution.
  *
+ * ODIN_TEST_GAME=radikalb: that set in place of speedup.
+ *
  * The script is "frame:pad:button:frames,..." with a libretro button's number.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -123,7 +125,8 @@ int main(int argc, char **argv)
 	retro_set_audio_sample_batch(audio);
 	retro_set_input_poll([] {});
 	retro_set_input_state(input);
-	const std::string path = games + "/speedup.zip";
+	const char *const set = std::getenv("ODIN_TEST_GAME");
+	const std::string path = games + "/" + (set ? set : "speedup") + ".zip";
 	const retro_game_info info{ path.c_str(), nullptr, 0, nullptr };
 	if (const char *const scale = std::getenv("ODIN_TEST_SCALE"))
 		scale_asked = scale;
@@ -167,9 +170,10 @@ int main(int argc, char **argv)
 	            static_cast<unsigned long long>(sent), static_cast<double>(spent[spent.size() / 2]) / 1e3, static_cast<double>(spent[spent.size() * 99 / 100]) / 1e3);
 	const bool linked = running->board->machines() == 1 || sent > 0;
 	/* each player's own controller has the pedals' trigger effects, and no controller more */
+	const bool has = set ? retro_odinstation_has_pedals(0) : true;
 	bool pedals = true;
 	for (int port = 0; port < 4; port++)
-		if (retro_odinstation_has_pedals(port) != (port < static_cast<int>(running->board->machines()))) {
+		if (retro_odinstation_has_pedals(port) != (has && port < static_cast<int>(running->board->machines()))) {
 			std::printf("controller %d: pedals %d\n", port + 1, retro_odinstation_has_pedals(port));
 			pedals = false;
 		}
