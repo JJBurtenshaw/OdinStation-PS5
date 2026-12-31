@@ -1,0 +1,250 @@
+--- a/src/odin/machine/boards/rollext/rollext.cpp
++++ b/src/odin/machine/boards/rollext/rollext.cpp
+@@ -62,6 +62,8 @@
+  * (0x40041050) and leaves XPT1 and XPT3 to the link (0x40042204,
+  * 0x40042214) */
+ constexpr unsigned XPT2 = 2;
++/* OdinStation: the link's (link_read) */
++constexpr unsigned XPT_GIVE = 1, XPT_TAKE = 3, LINK_WORDS = 8, LINK_MEET = 8;
+ 
+ /* The outputs of 0xA0000004 (Rollext::outputs): JP3-4 COUNTER CPU, JP3-3
+  * LAMP START, JP3-2 BLOCK through the ULN2064, the amplifiers' MUTING
+@@ -177,6 +179,12 @@
+ 	 * selected, the DACs' latch at 0, no XPT. HEURISTIC: the ADCs' last
+ 	 * conversion 0 */
+ 	m_s = State{};
++	m_link_room = 0;
++	m_link_take = m_link_give = false;
++	if (m_cable) {
++		m_cable->outbox.clear();
++		m_cable->inbox.clear();
++	}
+ 	m_chip->set_xpt(0);
+ 	m_sound.clear();
+ 	m_option_sound.clear();
+@@ -213,6 +221,8 @@
+ 	for (uint64_t at = period_cycle(m_s.sound_periods + 1); at <= end; at = period_cycle(m_s.sound_periods + 1)) {
+ 		m_chip->run_rounded(at);
+ 		sound_period();
++		if (m_cable)
++			link_period();
+ 	}
+ 	m_chip->run_rounded(end);
+ 	m_d3plus.run(m_chip->cycles());
+@@ -273,6 +283,18 @@
+ void
+ Rollext::xpt_acknowledged(unsigned number)
+ {
++	if (m_cable) {
++		/* OdinStation: each request asks for one word; the next is asked
++		 * for when the program's list reads or writes this one */
++		if (number == XPT2)
++			m_s.xpt2 = 0;
++		else if (number == XPT_TAKE)
++			m_link_take = false;
++		else if (number == XPT_GIVE)
++			m_link_give = false;
++		link_requests();
++		return;
++	}
+ 	if (number != XPT2 || !m_s.xpt2)
+ 		return;
+ 	m_s.xpt2 = 0;
+@@ -281,6 +303,77 @@
+ 	m_chip->set_xpt(0);
+ }
+ 
++/* OdinStation: the link between two cabinets, DEDUCED from the program (its
++ * driver 0x40041D00-0x40042A00). A port of 16-bit words at 0xB0000000:
++ *   +0 read: bit 0 a word received, bit 8 room for one to send; written: the
++ *      place in the link (bit 14 master, bit 15 slave)
++ *   +2 a word read, or sent: the last one of a run
++ *   +6 the same, and an XPT asked for the next one (XPT3 when it is there,
++ *      XPT1 when there is room)
++ *   +4 read: XPT3 asked for the next word, none taken
++ * The program's lists: XPT3 (0x10100F0) reads +6 for each word and +2 for the
++ * last, then 0x80010000, and /EINT3's handler (0x40041D30) looks at them;
++ * XPT1 (0x10100F8) writes +6, a second entry putting the next address in the
++ * first one's (0x40042194-0x400421E0), +2 for the last.
++ * HEURISTIC: /EINT3 at the read of 0x80010000; 8 words a sample period of the
++ * sound (0.35 million a second); what is received waits without a limit */
++uint16_t
++Rollext::link_read(uint32_t addr)
++{
++	std::deque<uint16_t> &in = m_cable->inbox;
++	uint16_t word = 0;
++
++	switch (addr & 6) {
++	case 0:
++		return static_cast<uint16_t>((in.empty() ? 0 : 1) | (m_link_room ? 0x100 : 0));
++	case 4:
++		m_link_take = true;
++		break;
++	default:
++		if (!in.empty()) {
++			word = in.front();
++			in.pop_front();
++		}
++		m_link_take = addr & 4;
++		break;
++	}
++	link_requests();
++	return word;
++}
++
++void
++Rollext::link_write(uint32_t addr, uint16_t value)
++{
++	if ((addr & 6) == 0)
++		return;
++	if (addr & 2) {
++		m_cable->outbox.push_back(value);
++		if (m_link_room)
++			m_link_room--;
++	}
++	m_link_give = addr & 4;
++	link_requests();
++}
++
++/* The request held on the /XPT pins: the sound's first */
++void
++Rollext::link_requests()
++{
++	m_chip->set_xpt(m_s.xpt2                                   ? XPT2
++	                : m_link_take && !m_cable->inbox.empty() ? XPT_TAKE
++	                : m_link_give && m_link_room             ? XPT_GIVE
++	                                                         : 0);
++}
++
++void
++Rollext::link_period()
++{
++	m_link_room = LINK_WORDS;
++	if (m_step && m_s.sound_periods % LINK_MEET == 0)
++		m_step->meet();
++	link_requests();
++}
++
+ void
+ Rollext::unmapped(const char *what, uint32_t addr)
+ {
+@@ -374,6 +467,22 @@
+ 		return c82_get(m_palette.data() + (addr & (PALETTE_SIZE - 1)), size);
+ 	if ((addr & 0xFFF80000u) == 0x90000000u)
+ 		return c82_get(m_table.data() + (addr & (TABLE_SIZE - 1)), size);
++	if (m_cable && (addr & 0xFFFFFFF8u) == 0xB0000000u && size <= 1) {
++		if (size == 1)
++			return link_read(addr);
++		/* The TC, a byte at a time, the first one the high one */
++		if (addr & 1)
++			return m_link_high;
++		const uint16_t word = link_read(addr);
++
++		m_link_high = static_cast<uint8_t>(word);
++		return word >> 8;
++	}
++	if (m_cable && addr == 0x80010001u && size == 0) {
++		m_chip->set_eint(3, false);
++		m_chip->set_eint(3, true);
++		return 0;
++	}
+ 	if ((addr & 0xFFFFFFF0u) == 0x80010000u) {
+ 		/* A register of the video side, written 0 by the MP (0x400427AC)
+ 		 * and read by the link's XPT3 list (0x40042154): its meaning is
+@@ -455,6 +564,15 @@
+ 		m_s.video = static_cast<uint32_t>(value);
+ 		return;
+ 	}
++	if (m_cable && (addr & 0xFFFFFFF8u) == 0xB0000000u && size <= 1) {
++		if (size == 1)
++			link_write(addr, static_cast<uint16_t>(value));
++		else if (addr & 1)
++			link_write(addr & ~1u, static_cast<uint16_t>(m_link_high << 8 | (value & 0xFF)));
++		else
++			m_link_high = static_cast<uint8_t>(value);
++		return;
++	}
+ 	if ((addr & 0xF0000000u) == 0xB0000000u) {
+ 		unmapped("a write to the link (not emulated yet)", addr);
+ 		return;
+--- a/src/odin/machine/boards/rollext/rollext.hpp
++++ b/src/odin/machine/boards/rollext/rollext.hpp
+@@ -26,6 +26,7 @@
+ #define ODIN_ROLLEXT_HPP
+ 
+ #include <array>
++#include <deque>
+ #include <cstdint>
+ #include <cstdio>
+ #include <memory>
+@@ -39,10 +40,28 @@
+ #include "odin/machine/boards/rollext/rollext_clocks.hpp"
+ #include "odin/machine/chips/eeprom_93c46.hpp"
+ #include "odin/machine/core/learned_ranges.hpp"
++#include "odin/machine/cabinet/netbd_ring.hpp"
+ #include "odin/machine/cpu/tms320c82/tms320c82.hpp"
+ 
+ namespace odin {
+ 
++/* OdinStation: the cable to the other cabinet, in memory: words of 16 bits,
++ * passed on while no machine runs (LinkStep) */
++struct RollextCable {
++	RollextCable *next = nullptr;
++	std::vector<uint16_t> outbox;
++	std::deque<uint16_t> inbox;
++
++	size_t pass_on()
++	{
++		const size_t words = outbox.size();
++
++		next->inbox.insert(next->inbox.end(), outbox.begin(), outbox.end());
++		outbox.clear();
++		return words;
++	}
++};
++
+ /* Gaelco's board of Rolling Extreme (1999): one TMS320C82, its SDRAM, the
+  * program ROMs and flash, ports, a 93C66, two serial ADCs (TLC549), two
+  * FLEX 10K loaded by the program, the 3D chip D3PLUS-4 and two dual DACs
+@@ -100,6 +119,14 @@
+ 
+ 	void set_name(const std::string &name) { m_name = name; }
+ 	void set_verbose(bool verbose) { m_verbose = verbose; }
++	/* OdinStation: linked in memory, its frames in step with the other
++	 * cabinet's */
++	RollextCable &set_memory_link(LinkStep &step)
++	{
++		m_cable = std::make_unique<RollextCable>();
++		m_step = &step;
++		return *m_cable;
++	}
+ 	/* Power-up */
+ 	void reset();
+ 	void run_frame();
+@@ -230,6 +257,11 @@
+ 		       (SOUND_CLOCK_HZ / PERIOD_GCD);
+ 	}
+ 	void sound_period();
++	/* OdinStation: the link (rollext.cpp) */
++	uint16_t link_read(uint32_t addr);
++	void link_write(uint32_t addr, uint16_t value);
++	void link_requests();
++	void link_period();
+ 
+ 	uint64_t read(uint32_t addr, unsigned size);
+ 	void write(uint32_t addr, unsigned size, uint64_t value);
+@@ -251,6 +283,14 @@
+ 	std::array<uint8_t, ADCS> m_analog{ 0x80, 0x80 };
+ 	std::vector<int16_t> m_sound, m_option_sound;
+ 	std::FILE *m_sound_dump = nullptr;
++	/* OdinStation: the link, in no state. The words it still takes in this
++	 * sample period; whether the port asks for the next one with XPT3
++	 * (received) and XPT1 (to send); the first byte of a word the TC moves */
++	std::unique_ptr<RollextCable> m_cable;
++	LinkStep *m_step = nullptr;
++	unsigned m_link_room = 0;
++	bool m_link_take = false, m_link_give = false;
++	uint8_t m_link_high = 0;
+ };
+ 
+ } /* namespace odin */

@@ -273,7 +273,7 @@ struct Gaelco3dBoard final : Cabinet {
 
 /* Odin's rollext_play.cpp: Rolling Extreme. Its D3PLUS-4 is drawn on the CPU; its TMS320C82 runs through Odin's code
  * generation. Its sound goes through the board's analog stages (DacStage), as Odin plays it */
-struct RollextBoard final : Board {
+struct RollextBoard final : Cabinet {
 	RollextBoard(const Game &game, const std::string &saves);
 	~RollextBoard() override;
 	/* As the Gaelco 3D's (Odin's rollext_play.cpp) */
@@ -290,6 +290,25 @@ struct RollextBoard final : Board {
 	bool load_state(const std::string &path) override { return board->load_state(path); }
 	void set_switches(const std::array<uint16_t, 4> &switches) override { board->set_switches(switches); }
 	void set_analog(const std::array<uint8_t, 4> &analog) override { board->set_analog({ analog[0], analog[1] }); }
+	void run_machine() override;
+	void draw_scene();
+	bool fine() const { return look.scale > 1 && screen; } /* (the card draws the picture) */
+	/* Its link, which Odin leaves unplugged: cores/odin/patches/linked-rollext.patch */
+	void link_in_memory(unsigned, odin::LinkStep &step) override { cable = &board->set_memory_link(step); }
+	void join(Cabinet &next) override { cable->next = static_cast<RollextBoard &>(next).cable; }
+	void pass_on() override { words += cable->pass_on(); }
+	uint64_t passed() const override { return words; }
+	bool take_place(const Game::Link &link, unsigned value) override
+	{
+		return board->set_eeprom_setting(link.seat_byte, static_cast<uint8_t>(value));
+	}
+	void load_kept(const std::string &path) override { board->load_kept(path); }
+	void save_kept(const std::string &path) override { board->save_kept(path); }
+	bool on_the_card() const override { return fine(); }
+	void draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h) override;
+	odin::RollextCable *cable = nullptr;
+	uint64_t words = 0;
+	std::shared_ptr<const odin::D3plusScene> scene; /* of the last frame; null: nothing to draw */
 	Feel feel() override;
 	std::unique_ptr<Rollext> board;
 	std::string kept; /* the game's EEPROM (its settings), as Odin keeps it: <saves>/<set>/kept.bin */
@@ -956,7 +975,8 @@ static unsigned most_linked(const std::string &set)
 {
 	static const std::pair<const char *, unsigned> sets[] = { { "speedup", LINKED_MOST }, { "radikalb", 2 }, { "surfplnt", 2 },
 		                                                      { "smashdrv", 2 }, { "atvtrack", 2 }, { "sgnascar", LINKED_MOST },
-		                                                      { "swracer", LINKED_MOST }, { "von4", LINKED_MOST }, { "pharrier", 2 } };
+		                                                      { "swracer", LINKED_MOST }, { "von4", LINKED_MOST }, { "pharrier", 2 },
+		                                                      { "rollext", 2 } };
 	for (const auto &[name, most] : sets)
 		if (set == name)
 			return most;
@@ -996,29 +1016,46 @@ void RollextBoard::attach_renderer(odin::HostGraphics *graphics)
 /* A frame as rollext_play.cpp runs it: above 1x the card draws the picture, else the chip's emulation */
 void RollextBoard::run_frame()
 {
-	const bool fine = look.scale > 1 && screen;
-	board->d3plus().set_gpu(fine, look.flat == odin::DisplayUpscaleMode::NATIVE);
-	board->run_frame();
-	if (fine) {
-		const std::shared_ptr<const odin::D3plusScene> scene = board->d3plus().scene();
-		gpu_clock.begin();
-		/* (draw_d3plus draws nothing of a scene without them: the chip's first pictures) */
-		const bool whole = scene && scene->sheet && scene->table && !scene->palettes.empty();
-		if (whole) {
-			screen->size();
-			screen->drawing->draw_d3plus(*scene);
-		}
-		screen->show(!whole);
-		on_card = true;
-	} else {
+	run_machine();
+	if (!fine()) {
 		leave_card(on_card);
+		return;
 	}
+	gpu_clock.begin();
+	draw_scene();
+	screen->show(!scene);
+	on_card = true;
+}
+
+void RollextBoard::run_machine()
+{
+	board->d3plus().set_gpu(fine(), look.flat == odin::DisplayUpscaleMode::NATIVE);
+	board->run_frame();
+	scene = fine() ? board->d3plus().scene() : nullptr;
+	/* (draw_d3plus draws nothing of a scene without them: the chip's first pictures) */
+	if (scene && (!scene->sheet || !scene->table || scene->palettes.empty()))
+		scene = nullptr;
 	const std::vector<int16_t> &in = board->sound();
 	front.resize(in.size());
 	for (size_t i = 0; i + 1 < in.size(); i += 2) {
 		front[i] = left(in[i]);
 		front[i + 1] = right(in[i + 1]);
 	}
+}
+
+void RollextBoard::draw_scene()
+{
+	if (scene) {
+		screen->size();
+		screen->drawing->draw_d3plus(*scene);
+	}
+}
+
+void RollextBoard::draw_at(odin::PictureRect place, unsigned window_w, unsigned window_h)
+{
+	draw_scene();
+	if (scene)
+		screen->show_at(place, window_w, window_h);
 }
 
 /* Speed Up's wheel motor, as gaelco3d_play.cpp drives a wheel and a pad with it: its full force (MOTOR_FULL), the buzz
@@ -3100,6 +3137,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 			else if (control.id == "brake")
 				control.pad = { "lefttrigger" };
 		}
+	/* Rolling Extreme: two linked cabinets, which Odin's list doesn't have. Their place is byte 9 of its settings
+	 * (0x400D2E39, given to the link's driver at 0x40042278): 0 no link, 1 master, 2 slave */
+	if (r->game.name == "rollext") {
+		r->game.link.cabinets = 2;
+		r->game.link.seat_in = Game::Link::In::EEPROM;
+		r->game.link.seat_byte = 9;
+		r->game.link.seat_first = 1;
+	}
 	buttons_load(r->game, saves);
 	if (const unsigned players = linked_players(r->game); players > 1) {
 		const Game &linked = r->game;
@@ -3108,6 +3153,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info *info)
 		    [&linked, saves, powervr](unsigned number, odin::LinkStep &step) -> std::unique_ptr<Cabinet> {
 			    if (powervr)
 				    return std::make_unique<PmxBoard>(linked, "");
+			    if (odin::rollext_machine(linked.machine))
+				    return std::make_unique<RollextBoard>(linked, "");
 			    if (linked.machine != "hikaru")
 				    return std::make_unique<Gaelco3dBoard>(linked, ""); /* (keeps nothing itself) */
 			    std::unique_ptr<Hikaru> hikaru = Hikaru::make(linked, false);

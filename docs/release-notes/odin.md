@@ -7,9 +7,9 @@
   and Rolling Extreme. Turning the red dial during a game changes its strength
 - **The wheel in the menus**: its D-pad and buttons work the shelf, the settings and the game menu
 - **Settings > Controls > Racing wheel**: the rotation, the force, its direction, or the wheel off
-- **Split screen in nine games**: a linked cabinet each, against or beside each other, with a controller each. Up to four
+- **Split screen in ten games**: a linked cabinet each, against or beside each other, with a controller each. Up to four
   players in Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On; two in Radikal Bikers, Surf Planet, Smashing Drive,
-  ATV Track and Planet Harriers. Settings > Controls > Split screen is on Auto, as many players as controllers switched on
+  ATV Track, Rolling Extreme and Planet Harriers. Settings > Controls > Split screen is on Auto, as many players as controllers switched on
   when the game starts; choose Off to play alone. The main set of each game only; no save states in split screen
 - **Rolling Extreme**: braking left with L2 no longer smashes right as well
 

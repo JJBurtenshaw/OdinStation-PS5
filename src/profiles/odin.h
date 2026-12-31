@@ -40,7 +40,7 @@
                                         * arcade themes (coverflow.c, covers.c, theme.c) */
 #define STATION_SPLIT_SCREEN 4         /* Settings > Controls > Split screen: up to four linked cabinets, in the games
                                         * the core links (cores/odin/odin_libretro.cpp, retro_odinstation_most_linked) */
-#define STATION_SPLIT_HELP "Each player on their own part of the screen, with their own controller, 2 side by side, 3 or 4 in the corners. Up to four: Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On. Two: Radikal Bikers, Surf Planet, Smashing Drive, ATV Track and Planet Harriers. Everyone taps their own {Touchpad} for a coin and presses {Options}. Auto: as many players as controllers connected when the game starts."
+#define STATION_SPLIT_HELP "Each player on their own part of the screen, with their own controller, 2 side by side, 3 or 4 in the corners. Up to four: Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On. Two: Radikal Bikers, Surf Planet, Smashing Drive, ATV Track, Rolling Extreme and Planet Harriers. Everyone taps their own {Touchpad} for a coin and presses {Options}. Auto: as many players as controllers connected when the game starts."
 #define STATION_NO_CHD 1               /* the core shares no libchdr (src/ra/chd_reader.c: no .chd hashes) */
 #define STATION_NO_BIOS 1              /* no BIOS to describe (src/main.c, app_describe_bios) */
 /* #define STATION_VR_UI 1 */          /* no PS VR2 settings (Settings > PS VR2, the first start's PS VR2 page): Odin
