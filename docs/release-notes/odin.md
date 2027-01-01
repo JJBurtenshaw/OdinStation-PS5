@@ -11,6 +11,8 @@
   players in Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On; two in Radikal Bikers, Surf Planet, Smashing Drive,
   ATV Track, Rolling Extreme and Planet Harriers. Settings > Controls > Split screen is on Auto, as many players as controllers switched on
   when the game starts; choose Off to play alone. The main set of each game only; no save states in split screen
+- **Left stick as D-pad** (Settings > Controls) is off by default, on a setup made before too; turn it on there if you want
+  it. Steering, flying and running with the left stick don't need it
 - **Rolling Extreme**: braking left with L2 no longer smashes right as well
 
 ## 1.1.0

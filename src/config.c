@@ -12,6 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Left stick as D-pad. OdinStation's has a name of its own since it is off by default: every settings file written before
+ * says stick_dpad=0 (on), chosen or not, and isn't read, so every setup starts with it off */
+#if defined(STATION_ODIN)
+#define STICK_DPAD_KEY "stick_as_dpad"
+#else
+#define STICK_DPAD_KEY "stick_dpad"
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -132,6 +140,7 @@ void config_defaults(Settings *s)
     s->split_screen = SPLIT_OFF;
 #if defined(STATION_ODIN)
     s->split_screen = SPLIT_AUTO; /* OdinStation's own default; the other apps' is Off */
+    s->stick_dpad = STICK_DPAD_OFF;
 #endif
     s->racing_triggers = false;
     for (int i = 0; i < 16; ++i)
@@ -210,11 +219,11 @@ static bool config_apply(Settings *s, const char *path)
             s->state_slot = atoi(value) % 10;
         else if (strcmp(key, "last_game") == 0)
             s->last_game = atoi(value);
-        else if (strcmp(key, "stick_dpad") == 0)
+        else if (strcmp(key, STICK_DPAD_KEY) == 0)
             s->stick_dpad = atoi(value) % STICK_DPAD_COUNT;
 #if defined(SwanStationPS5_STATION)
         /* the Saturn's pad is digital: the stick drives its D-pad (On) or not (Off); PS1's Always is On */
-        if (strcmp(key, "stick_dpad") == 0 && s->stick_dpad == STICK_DPAD_ALWAYS)
+        if (strcmp(key, STICK_DPAD_KEY) == 0 && s->stick_dpad == STICK_DPAD_ALWAYS)
             s->stick_dpad = STICK_DPAD_AUTO;
 #endif
         else if (strcmp(key, "menu_combo") == 0)
@@ -825,7 +834,7 @@ bool config_save(const Settings *s, const char *path)
             "smooth=%d\nshow_fps=%d\nregion=%d\n"
             "dithering=%d\ncd_speed=%d\nanalog=%d\nstate_slot=%d\nlast_game=%d\n"
             "cover_style=%d\ncover_download=%d\nui_sound=%d\nui_volume=%d\n"
-            "integer_scale=%d\ninternal_scale=%d\nupscale=%d\nupscale_filter=%d\nstick_dpad=%d\nlanguage=%d\n"
+            "integer_scale=%d\ninternal_scale=%d\nupscale=%d\nupscale_filter=%d\n" STICK_DPAD_KEY "=%d\nlanguage=%d\n"
             "vibration=%d\nsort_mode=%d\nshelf_category=%d\nbackground=%d\nmenu_combo=%d\nmenu_hold=%d\n",
             s->smooth, s->show_fps, s->region, s->dithering,
             s->cd_speed, s->analog, s->state_slot, s->last_game, s->cover_style,

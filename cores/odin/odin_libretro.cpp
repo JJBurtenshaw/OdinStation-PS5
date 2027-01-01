@@ -1251,6 +1251,14 @@ bool control_pressed(const GameControl &control)
 	for (const std::string &name : control.pad)
 		if (const std::optional<unsigned> id = pad_button(name); id && pressed(port, *id))
 			return true;
+	/* the left stick, when the list names it beside the D-pad ("-leftx"...: the football games' run), whatever Settings >
+	 * Controls > Left stick as D-pad says */
+	for (const std::string &name : control.pad)
+		if (name.size() == 6 && (name[0] == '-' || name[0] == '+') && name.compare(1, 4, "left") == 0 &&
+		    input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+		                   name[5] == 'x' ? RETRO_DEVICE_ID_ANALOG_X : RETRO_DEVICE_ID_ANALOG_Y) *
+		            (name[0] == '-' ? -1 : 1) > 0x4000)
+			return true;
 	/* the racing wheel's paddle the list names for it (ATV Track's brake levers). Not Rolling Extreme's brakes: they
 	 * are on the pedals, as on its Sit Down cabinet, the paddles being its SMASH buttons (L1, R1) */
 	if (port == 0 && wheel.on && button_family != "rollext" &&
