@@ -1113,8 +1113,8 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
     {
 #if defined(STATION_ARCADE_SHELF)
         /* Supermodel's shelf: each game's title screen (Skraper's screenshottitle), or with none its screenshot, the
-         * shelf's pictures all the same shape; with neither, the shelf makes one from its name (draw_poster). Flyers,
-         * logos and other art are picked by hand (Details, then Square). */
+         * shelf's pictures all the same shape; with neither, its picture in media/images (covers_local_images), else
+         * one made from its name (draw_poster). Logos and other art are picked by hand (Details, then Square). */
         if (kind == LOCAL_ART_COVER)
         {
             static const char *const SHOTS[] = {"media/screenshottitle", "media/titlescreens", "media/titles",
@@ -1235,6 +1235,36 @@ bool covers_local_art(const char *folder, const char *file_name, const char *dis
     }
     return false;
 }
+
+#if defined(STATION_ARCADE_SHELF)
+/* The arcade shelf's last choice, for a game with no title screen or screenshot anywhere: its picture in Skraper's
+ * media/images (the box or flyer, named with a checksum, before the mix named as the game), in the game's folder or the
+ * one above it */
+static bool covers_local_images(const char *folder, const char *file_name, const char *disc_name, char *out, size_t size)
+{
+    if (!local_art_enabled || !folder || !folder[0])
+        return false;
+    char bases[2][SwanStationPS5_PATH_MAX], dir[SwanStationPS5_PATH_MAX];
+    str_copy(bases[0], sizeof(bases[0]), folder);
+    str_copy(bases[1], sizeof(bases[1]), folder);
+    char *up = strrchr(bases[1], '/');
+    const int levels = up && up != bases[1] ? 2 : 1;
+    if (up)
+        *up = '\0';
+    const char *const names[2] = {file_name, disc_name};
+    for (int l = 0; l < levels; ++l)
+    {
+        path_join(dir, sizeof(dir), bases[l], "media/images");
+        if (!dir_exists_cached(dir))
+            continue;
+        for (int n = 0; n < 2; ++n)
+            if (names[n] && names[n][0] && (hashed_image(dir, names[n], out, size, LOCAL_ART_COVER, 0) ||
+                                            named_image(dir, names[n], out, size, LOCAL_ART_COVER, 0)))
+                return true;
+    }
+    return false;
+}
+#endif
 
 /* a file of a folder that is the game's picture: "<name>.<image>" or "<name> <checksum>.<image>" */
 static bool picture_of(const char *file, const char *name)
@@ -1627,6 +1657,18 @@ static uint8_t *produce(const Slot *job, int *w, int *h, bool *placeholder, int 
         if (px)
         {
             *source = COVER_FROM_DOWNLOAD;
+            return px;
+        }
+    }
+#endif
+#if defined(STATION_ARCADE_SHELF)
+    /* no title screen or screenshot: its picture in media/images, before a poster made from its name */
+    if (covers_local_images(job->folder, job->file_name, job->disc_name, path, sizeof(path)))
+    {
+        uint8_t *px = load_image_kept(path, w, h);
+        if (px)
+        {
+            *source = COVER_FROM_SCRAPED;
             return px;
         }
     }
