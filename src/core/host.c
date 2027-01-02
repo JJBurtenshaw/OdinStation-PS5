@@ -4849,7 +4849,7 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         static const char *const linked[] = {"1", "2", "3", "4"};
         const int most = odin_retro_odinstation_most_linked(game_path), players = host_split_players(most);
         odin_linked = players < 1 ? 1 : players > 4 ? 4 : players;
-        odin_light = odin_retro_odinstation_light_in_corners(path) != 0;
+        odin_light = odin_retro_odinstation_light_in_corners(game_path) != 0;
         set_option("odin_linked_players", linked[odin_linked - 1]);
         apply_odin_options(settings); /* (the resolution goes by the players) */
         if (most > 1)
