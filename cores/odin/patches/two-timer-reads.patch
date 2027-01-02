@@ -1,0 +1,212 @@
+OdinStation: three waits more that the SH-4 finds and skips (sh4_clock.cpp), for ATV Track linked, whose second cabinet waits
+for the first for more than half of each frame (its 0x8C0748F0): a turn that reads its timer twice, of up to 192
+instructions, with an interrupt pending that SR.I masks. And a slice too short to look at a turn is no miss.
+--- a/src/odin/machine/cpu/sh4/sh4.hpp
++++ b/src/odin/machine/cpu/sh4/sh4.hpp
+@@ -501,6 +501,7 @@
+ 		uint32_t fresh_addr, fresh_size;
+ 		uint32_t stored;	/* for Taken: the step of its Stored */
+ 		Sh4Host::Call call;
++		uint32_t read_at;	/* OdinStation: for Read, its cycle in the turn */
+ 		Regs before;
+ 	};
+ 	struct ClockAccess {
+@@ -517,7 +518,6 @@
+ 		uint64_t live;		/* registers it reads before it writes them */
+ 		uint64_t timed;		/* from the read at its end: written before read */
+ 		uint32_t length;	/* cycles */
+-		uint32_t read_at;	/* the cycle of the read */
+ 		uint32_t channel;	/* of the timer */
+ 		bool still = false;	/* no timer read: all turns alike */
+ 		std::vector<ClockStep> steps;	/* the read, what follows it and the choices */
+@@ -538,8 +538,10 @@
+ 	struct ClockNote {
+ 		bool on, bad;
+ 		uint32_t step;		/* the instruction running */
+-		uint32_t reads_of_timer, read_step, channel;
+-		uint64_t read_time;
++		/* OdinStation: a turn may read its timer twice (ATV Track's
++		 * wait for the other cabinet's picture, its 0x8C0748F0) */
++		uint32_t reads_of_timer, read_step[2], channel;
++		uint64_t read_time[2];
+ 		std::vector<ClockAccess> reads, writes;
+ 	};
+ 	/* A start where no such turn was found: looked at again after `wait`
+@@ -556,7 +558,7 @@
+ 	bool clock_step(std::vector<ClockStep> &steps, std::vector<std::pair<uint32_t, uint16_t>> &code);
+ 	bool clock_follow(ClockTurn &turn, std::vector<ClockStep> &steps);
+ 	bool clock_still(const ClockTurn &turn) const;
+-	bool clock_turn(const ClockTurn &turn, uint32_t value, ClockValues &out);
++	bool clock_turn(const ClockTurn &turn, uint64_t start, ClockValues &out);
+ 	static bool clock_ordered(const ClockTurn &turn, const ClockValues &a, const ClockValues &b);
+ 	int32_t clock_room(const ClockTurn &turn) const;
+ 	bool clock_skip(const ClockTurn &turn);
+@@ -582,6 +584,13 @@
+ 	uint64_t tmu_counts_between(uint32_t ch, uint64_t from, uint64_t to) const;
+ 
+ 	void take_irq();
++	/* OdinStation: the pending interrupt is above SR.I. One that is not
++	 * waits for the program to lower SR.I, which no turn that only waits
++	 * does (ATV Track waits for the other cabinet with one masked) */
++	bool irq_due() const
++	{
++		return m_intc.pending && m_intc.source[m_intc.index].priority > (m_r.sr & SR_IMASK) >> 4;
++	}
+ 	void update_irqs();
+ 	void set_sr(uint32_t value);
+ 	void set_fpscr(uint32_t value);
+--- a/src/odin/machine/cpu/sh4/sh4_clock.cpp
++++ b/src/odin/machine/cpu/sh4/sh4_clock.cpp
+@@ -69,7 +69,8 @@
+ 
+ namespace {
+ 
+-constexpr uint32_t TURN_MAX = 128;	/* instructions of a turn looked at */
++constexpr uint32_t TURN_MAX = 192;	/* instructions of a turn looked at */
++constexpr int32_t NOTE_ROOM = static_cast<int32_t>(2 * TURN_MAX + 64);	/* cycles left to note one */
+ constexpr uint32_t DIFFER_MAX = 8;	/* registers a turn may leave changed */
+ constexpr size_t TURNS_KEPT = 16, MISSES = 4096;	/* misses: one place for each pc that falls there */
+ constexpr uint32_t BACKOFF_MAX = 1u << 12;
+@@ -252,13 +253,14 @@
+ 			channel = ch;
+ 		}
+ 	}
+-	if ((top != 0x1F && top != 0xFF) || channel == 3 || size != 4 || m_clock_note.reads_of_timer++ != 0) {
++	if ((top != 0x1F && top != 0xFF) || channel == 3 || size != 4 || m_clock_note.reads_of_timer == 2 ||
++	    (m_clock_note.reads_of_timer == 1 && channel != m_clock_note.channel)) {
+ 		m_clock_note.bad = true;
+ 		return;
+ 	}
+ 	m_clock_note.channel = channel;
+-	m_clock_note.read_step = m_clock_note.step;
+-	m_clock_note.read_time = m_at;
++	m_clock_note.read_step[m_clock_note.reads_of_timer] = m_clock_note.step;
++	m_clock_note.read_time[m_clock_note.reads_of_timer++] = m_at;
+ }
+ 
+ void Sh4::op_noted(Sh4 &c, const Sh4Op *op)
+@@ -379,7 +381,7 @@
+ 	std::vector<std::pair<uint32_t, uint16_t>> code;
+ 	bool ran = true;
+ 
+-	if (m_remaining < static_cast<int32_t>(2 * TURN_MAX + BLOCK_MAX) || m_intc.pending ||
++	if (m_remaining < NOTE_ROOM || irq_due() ||
+ 	    m_run != Sh4Run::Running || (m_r.fpscr & (FPSCR_PR | FPSCR_SZ))) {
+ 		return false;
+ 	}
+@@ -391,7 +393,7 @@
+ 			break;
+ 		}
+ 		m_event = false;
+-		if (!clock_step(steps, code) || m_clock_note.bad || m_event || m_intc.pending ||
++		if (!clock_step(steps, code) || m_clock_note.bad || m_event || irq_due() ||
+ 		    m_run != Sh4Run::Running) {
+ 			ran = false;
+ 			break;
+@@ -416,10 +418,12 @@
+ 		turn.writes = std::move(m_clock_note.writes);
+ 		return true;
+ 	}
+-	if (m_clock_note.reads_of_timer != 1) {
++	if (m_clock_note.reads_of_timer == 0) {
+ 		return false;
+ 	}
+-	turn.read_at = static_cast<uint32_t>(m_clock_note.read_time - time);
++	for (uint32_t k = 0; k < m_clock_note.reads_of_timer; k++) {
++		steps[m_clock_note.read_step[k]].read_at = static_cast<uint32_t>(m_clock_note.read_time[k] - time);
++	}
+ 	turn.channel = m_clock_note.channel;
+ 	turn.code = std::move(code);
+ 	turn.writes = std::move(m_clock_note.writes);
+@@ -499,7 +503,7 @@
+ 		seen |= u.reads | u.writes;
+ 		s.timed = timed;
+ 		s.from = s.other = s.to = NO_USE;
+-		if (i == m_clock_note.read_step) {
++		if (i == m_clock_note.read_step[0] || (m_clock_note.reads_of_timer == 2 && i == m_clock_note.read_step[1])) {
+ 			if (!std::has_single_bit(u.loaded) || std::countr_zero(u.loaded) >= 16 || from_time) {
+ 				return false;
+ 			}
+@@ -694,7 +698,7 @@
+ 		return load_bytes(page + (addr & (PAGE_SIZE - 1)), size) == value;
+ 	};
+ 	/* What an interrupt leaves no known form reads */
+-	if (m_intc.pending || m_run != Sh4Run::Running || !same_but(m_r, turn.start, ~turn.live, m_still_on)) {
++	if (irq_due() || m_run != Sh4Run::Running || !same_but(m_r, turn.start, ~turn.live, m_still_on)) {
+ 		return false;
+ 	}
+ 	for (const auto &[pc, word] : turn.code) {
+@@ -725,12 +729,12 @@
+ 	return true;
+ }
+ 
+-/* A turn for the timer reading `value`: each instruction that follows the
++/* A turn that starts at the cycle `start`: each instruction that follows the
+  * read run alone, its input from the time from those before it, its other
+  * input as the noted turn had it or loaded again. `out` gets, for each step,
+  * the input from the time, the other input and what was written, and the
+  * registers from the time at the end. True when every choice goes as noted. */
+-bool Sh4::clock_turn(const ClockTurn &turn, uint32_t value, ClockValues &out)
++bool Sh4::clock_turn(const ClockTurn &turn, uint64_t start, ClockValues &out)
+ {
+ 	const Regs kept = m_r;
+ 
+@@ -741,6 +745,8 @@
+ 		StepValues &v = out.step[i];
+ 
+ 		if (s.role == ClockRole::Read) {
++			const uint32_t value = tmu_count_at(turn.channel, start + s.read_at);
++
+ 			out.timed[s.to] = value;
+ 			v = {0, 0, value};
+ 			continue;
+@@ -869,9 +875,8 @@
+ bool Sh4::clock_skip(const ClockTurn &turn)
+ {
+ 	const uint64_t now = m_cycles + static_cast<uint64_t>(m_slice - m_remaining);
+-	const uint64_t length = turn.length, first_read = now + turn.read_at;
++	const uint64_t length = turn.length;
+ 	ClockValues &first = m_clock_values[0], &last = m_clock_values[1];
+-	const auto read_at = [&](uint32_t k) { return first_read + k * length; };
+ 
+ 	if (m_remaining < clock_room(turn)) {
+ 		return false;
+@@ -886,15 +891,22 @@
+ 		return true;
+ 	}
+ 	const uint32_t room = static_cast<uint32_t>((static_cast<uint64_t>(m_remaining) - BLOCK_MAX) / length) - 1;
+-	const uint32_t v0 = tmu_count_at(turn.channel, first_read);
+ 
+-	if (!clock_turn(turn, v0, first)) {
++	if (!clock_turn(turn, now, first)) {
+ 		return false;
+ 	}
+ 	/* Turns 0 to k all go the way noted */
+ 	const auto all_go = [&](uint32_t k) {
+-		return tmu_counts_between(turn.channel, first_read, read_at(k)) <= v0 &&
+-		       clock_turn(turn, tmu_count_at(turn.channel, read_at(k)), last) && clock_ordered(turn, first, last);
++		for (size_t i = 0; i < turn.steps.size(); i++) {
++			const ClockStep &s = turn.steps[i];
++			const uint64_t read = now + s.read_at;
++
++			if (s.role == ClockRole::Read &&
++			    tmu_counts_between(turn.channel, read, read + k * length) > first.step[i].written) {
++				return false;
++			}
++		}
++		return clock_turn(turn, now + k * length, last) && clock_ordered(turn, first, last);
+ 	};
+ 	uint32_t lo = 0, hi = room - 1;
+ 
+@@ -961,6 +973,11 @@
+ 		if (m_wait.moved) {
+ 			return false;
+ 		}
++		/* OdinStation: no room to note a turn: no miss, as the next slice
++		 * may have it */
++		if (m_remaining < NOTE_ROOM) {
++			return false;
++		}
+ 		if (miss.pc == pc && miss.wait > 0) {
+ 			miss.wait--;
+ 			return false;

@@ -1,0 +1,297 @@
+OdinStation: the PowerVR boards of Gaelco (ATV Track, Smashing Drive, Gaelco Football) run on two threads, the master SH-4
+and the link on one, the slave SH-4 and the PMX1 on the other. They share one page of memory and the slave's reset, which
+pass each time the two meet: every 8.3 us of the board's time while they talk, up to 83 us when they have nothing to say.
+What each reads hangs on no thread's speed, so a run is the same every time.
+--- a/src/odin/machine/boards/atvtrack/atvtrack.cpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.cpp
+@@ -75,6 +75,11 @@
+ /* The PMX1's core clock, as the slave program sets its PLL (PMX1ProgramCorePLL
+  * called with 100 MHz) */
+ constexpr int32_t CORE_CYCLES = 100'000'000 / 60;
++/* OdinStation: the slices the two halves of the board run before they meet
++ * (run_frame): one while they talk, up to 10 (83 us of its time) when they
++ * have nothing to say. LINK_STEP: those between two meetings of linked
++ * boards, 0.42 ms */
++constexpr unsigned APART = 10, LINK_STEP = 50, MASTER_RUN = 5;
+ 
+ } /* namespace */
+ 
+@@ -293,6 +298,18 @@
+ 		m_sh[which]->set_still_turns(true);
+ 		m_sh[which]->set_serial_at_once(true);
+ 	}
++	m_given = std::make_unique<TurnCount>();
++	m_done = std::make_unique<TurnCount>();
++	m_slave_thread = std::thread(&AtvTrack::slave_loop, this);
++}
++
++AtvTrack::~AtvTrack()
++{
++	if (!m_slave_thread.joinable())
++		return;
++	m_stop = true;
++	m_given->set(m_turn + 1);
++	m_slave_thread.join();
+ }
+ 
+ void AtvTrack::map_pages()
+@@ -337,6 +354,9 @@
+ 	m_control = 0;
+ 	m_port_a = 0;
+ 	m_slave_enabled = m_slave_running = false;
++	m_slave_wanted = m_slave_restart = false;
++	m_slave_shared = m_shared_was = m_shared;
++	m_apart = 1;
+ 	m_core.reset();
+ 	/* The clock of the texture reads goes on: the 3D core's kept textures
+ 	 * were read at times before now, and a page known from now on is newer */
+@@ -505,17 +525,19 @@
+ 	const uint32_t shown = m_core.dac_frames();
+ 	uint32_t slice = 0;
+ 
++	/* OdinStation: the master on this thread, the slave and the PMX1,
++	 * which it drives, on another. They share one page of memory and the
++	 * slave's reset, passed on each time they meet, with both still: so
++	 * what each reads hangs on no thread's speed */
+ 	do {
+-		m_sh[MASTER]->run(FRAME_CYCLES / SLICES);
+-		serve_link();
+-		if (m_slave_running)
+-			m_sh[SLAVE]->run(FRAME_CYCLES / SLICES);
+-		m_core.run(CORE_CYCLES / SLICES);
+-		m_core.run_dac(60 * SLICES);
+-		play_dac(SLICES);
+-		slice++;
++		m_slices = std::min(m_apart, LINK_STEP - slice % LINK_STEP);
++		m_given->set(++m_turn);
++		run_master();
++		m_done->wait_for(m_turn);
++		meet_slave();
++		slice += m_slices;
+ 		/* OdinStation: every 0.42 ms */
+-		if (m_step && slice % 50 == 0)
++		if (m_step && slice % LINK_STEP == 0)
+ 			m_step->meet();
+ 	} while (shown ? m_core.dac_frames() == shown && slice < SLICES * 5 / 4 : slice < SLICES);
+ 	m_frame_slices = slice;
+@@ -524,6 +546,68 @@
+ 		m_wav->write(m_sound);
+ }
+ 
++/* The master's slices up to MASTER_RUN at a time: its programs wait most of
++ * a frame, and the SH-4 finds and skips a wait only within a run. The DAC
++ * asks it for samples every 15 slices or so */
++void AtvTrack::run_master()
++{
++	for (unsigned left = m_slices; left;) {
++		const unsigned run = std::min(left, MASTER_RUN);
++
++		m_sh[MASTER]->run(static_cast<int32_t>(run) * (FRAME_CYCLES / static_cast<int32_t>(SLICES)));
++		serve_link();
++		for (unsigned i = 0; i < run; i++)
++			play_dac(SLICES);
++		left -= run;
++	}
++}
++
++void AtvTrack::run_slave()
++{
++	for (unsigned i = 0; i < m_slices; i++) {
++		if (m_slave_running)
++			m_sh[SLAVE]->run(FRAME_CYCLES / SLICES);
++		m_core.run(CORE_CYCLES / SLICES);
++		m_core.run_dac(60 * SLICES);
++	}
++}
++
++void AtvTrack::slave_loop()
++{
++	for (uint32_t turn = 1;; turn++) {
++		m_given->wait_for(turn);
++		if (m_stop)
++			return;
++		run_slave();
++		m_done->set(turn);
++	}
++}
++
++/* Both halves still: each gets what the other wrote in the shared page,
++ * the slave's where both did, and the slave its reset */
++void AtvTrack::meet_slave()
++{
++	bool talk = m_slave_wanted != m_slave_running || m_slave_restart;
++	uint8_t *const master = m_shared.data(), *const slave = m_slave_shared.data(), *const was = m_shared_was.data();
++
++	for (size_t at = 0; at < m_shared.size(); at += 64) {
++		if (!std::memcmp(master + at, was + at, 64) && !std::memcmp(slave + at, was + at, 64))
++			continue;
++		talk = true;
++		for (size_t i = at; i < at + 64; i++)
++			master[i] = slave[i] = was[i] = slave[i] != was[i] ? slave[i] : master[i];
++	}
++	if (m_slave_restart) {
++		m_sh[SLAVE]->reset(true);
++		m_sh[SLAVE]->set_run(Sh4Run::Running);
++	}
++	if (!m_slave_wanted && (m_slave_running || m_slave_restart))
++		m_sh[SLAVE]->set_run(Sh4Run::Stopped);
++	m_slave_restart = false;
++	m_slave_running = m_slave_wanted;
++	m_apart = talk ? 1 : std::min(m_apart + 1, APART);
++}
++
+ /* The DAC plays 8-byte samples, DAC_CLOCK / DAC_DIVIDER a second, from two
+  * 32-byte halves, requesting the next with IRL 5 until the program writes
+  * to the half it was given.
+@@ -566,13 +650,11 @@
+ 	m_control = value;
+ 	const bool run = (value & 4) && m_slave_enabled;
+ 
+-	if (run && !m_slave_running) {
+-		m_sh[SLAVE]->reset(true);
+-		m_sh[SLAVE]->set_run(Sh4Run::Running);
+-	} else if (!run && m_slave_running) {
+-		m_sh[SLAVE]->set_run(Sh4Run::Stopped);
+-	}
+-	m_slave_running = run;
++	/* OdinStation: the slave is on another thread, and takes it as they
++	 * meet (meet_slave) */
++	if (run && !m_slave_wanted)
++		m_slave_restart = true;
++	m_slave_wanted = run;
+ }
+ 
+ namespace {
+@@ -1296,7 +1378,9 @@
+  * go on through them, as they read the game's data word by word */
+ void Ref020419::map_board(Sh4 &sh, unsigned which)
+ {
+-	sh.map_page(SHARED / Sh4::PAGE_SIZE, m_shared.data(), m_shared.data());
++	uint8_t *const shared = which == SLAVE ? m_slave_shared.data() : m_shared.data();
++
++	sh.map_page(SHARED / Sh4::PAGE_SIZE, shared, shared);
+ 	sh.map_shared(SHARED / Sh4::PAGE_SIZE);
+ 	if (which == MASTER)
+ 		for (const uint32_t page : { CONTROL, NAND_DATA, NAND_COMMAND, NAND_ADDRESS })
+@@ -1353,7 +1437,7 @@
+ 			            nullptr);
+ 		return;
+ 	}
+-	sh.map_page(SHARED / Sh4::PAGE_SIZE, m_shared.data(), m_shared.data());
++	sh.map_page(SHARED / Sh4::PAGE_SIZE, m_slave_shared.data(), m_slave_shared.data());
+ 	sh.map_shared(SHARED / Sh4::PAGE_SIZE);
+ 	for (uint32_t p = 1; p < SMASH_ROM / Sh4::PAGE_SIZE; p++)
+ 		sh.map_page(p, m_rom.data() + p * Sh4::PAGE_SIZE, nullptr);
+--- a/src/odin/machine/boards/atvtrack/atvtrack.hpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack.hpp
+@@ -27,6 +27,8 @@
+ #define ODIN_ATVTRACK_HPP
+ 
+ #include <array>
++#include <atomic>
++#include <condition_variable>
+ #include <deque>
+ #include <mutex>
+ #include <optional>
+@@ -37,6 +39,7 @@
+ #include <memory>
+ #include <span>
+ #include <string>
++#include <thread>
+ #include <unordered_set>
+ #include <vector>
+ 
+@@ -132,11 +135,13 @@
+ /* The Gaelco boards of two SH-4s (MAME's atvtrack), what Ref020419 and
+  * Ref010131 share. Master: 8 MB, FPGA I/O. Slave: 16 MB, PowerVR Neon 250
+  * with 32 MB. */
++class TurnCount;
++
+ class AtvTrack {
+ public:
+ 	enum : unsigned { MASTER, SLAVE };
+ 
+-	virtual ~AtvTrack() = default;
++	virtual ~AtvTrack();
+ 	/* Smashing Drive's ROM from its chips: two 16-bit chips side by side,
+ 	 * then the third */
+ 	static std::vector<uint8_t> rom_of(std::span<const uint8_t> a, std::span<const uint8_t> b,
+@@ -355,6 +360,20 @@
+ 	std::unordered_set<uint64_t> m_told;
+ 	uint16_t m_system = 0;
+ 	bool m_slave_enabled = false, m_slave_running = false;
++	/* OdinStation: the slave SH-4 and the PMX1 run on a thread of their
++	 * own beside the master's (run_frame). The slave has its own copy of
++	 * the page both share; m_shared_was is the page as they last met */
++	std::vector<uint8_t> m_slave_shared, m_shared_was;
++	bool m_slave_wanted = false, m_slave_restart = false;
++	bool m_stop = false;
++	unsigned m_apart = 1, m_slices = 1;	/* the slices to the next meeting */
++	std::unique_ptr<TurnCount> m_given, m_done;
++	uint32_t m_turn = 0;
++	std::thread m_slave_thread;
++	void run_master();
++	void run_slave();
++	void slave_loop();
++	void meet_slave();
+ 	unsigned m_wide = 0;
+ 	void widen_width();
+ 	/* Smashing Drive: the factor its slope is widened by, and whether the
+@@ -369,6 +388,44 @@
+ 	uint32_t m_frame_slices = SLICES_PER_60TH;
+ };
+ 
++/* OdinStation: a count one thread puts up and another waits for, a few
++ * microseconds away as a rule: the wait spins first, then sleeps. */
++class TurnCount {
++public:
++	void set(uint32_t turn)
++	{
++		m_turn = turn;
++		if (m_asleep) {
++			const std::lock_guard<std::mutex> hold(m_lock);
++
++			m_wake.notify_all();
++		}
++	}
++	void wait_for(uint32_t turn)
++	{
++		for (unsigned i = 0; i < SPINS; i++) {
++			if (m_turn == turn)
++				return;
++#if defined(__x86_64__)
++			__builtin_ia32_pause();
++#endif
++		}
++		std::unique_lock<std::mutex> hold(m_lock);
++
++		m_asleep = true;
++		m_wake.wait(hold, [this, turn] { return m_turn == turn; });
++		m_asleep = false;
++	}
++
++private:
++	static constexpr unsigned SPINS = 4000;
++
++	std::atomic<uint32_t> m_turn{ 0 };
++	std::atomic<bool> m_asleep{ false };
++	std::mutex m_lock;
++	std::condition_variable m_wake;
++};
++
+ /* REF. 020419 (020201 for Gaelco Football): ATV Track, Gaelco Football.
+  * The FPGA's 1 KB boot RAM at 0, the program in NAND */
+ class Ref020419 final : public AtvTrack {
+--- a/src/odin/machine/boards/atvtrack/atvtrack_state.cpp
++++ b/src/odin/machine/boards/atvtrack/atvtrack_state.cpp
+@@ -262,7 +262,9 @@
+ 	m_adc_clock = flags[0];
+ 	m_dac_asking = flags[1];
+ 	m_slave_enabled = flags[2];
+-	m_slave_running = flags[3];
++	m_slave_running = m_slave_wanted = flags[3];
++	m_slave_shared = m_shared_was = m_shared;
++	m_apart = 1;
+ 	m_ball_clock = flags[4];
+ 	m_control = words[0];
+ 	m_port_a = static_cast<uint16_t>(words[1]);

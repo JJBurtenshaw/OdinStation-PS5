@@ -7,10 +7,15 @@
   and Rolling Extreme. Turning the red dial during a game changes its strength
 - **The wheel in the menus**: its D-pad and buttons work the shelf, the settings and the game menu
 - **Settings > Controls > Racing wheel**: the rotation, the force, its direction, or the wheel off
-- **Split screen in ten games**: a linked cabinet each, against or beside each other, with a controller each. Up to four
-  players in Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On; two in Radikal Bikers, Surf Planet, Smashing Drive,
-  ATV Track, Rolling Extreme and Planet Harriers. Settings > Controls > Split screen is on Auto, as many players as controllers switched on
-  when the game starts; choose Off to play alone. The main set of each game only; no save states in split screen
+- **Split screen in ten games**: a linked cabinet each, against or beside each other, with a controller each. Up to
+  four players in Speed Up, NASCAR Arcade, Star Wars Racer and Virtual-On; two in Radikal Bikers, Surf Planet,
+  Smashing Drive, ATV Track, Rolling Extreme and Planet Harriers. Settings > Controls > Split screen is on Auto, as
+  many players as controllers switched on when the game starts; choose Off to play alone. Automatic resolution on a 4K
+  screen is 3x for two players, and for up to four in NASCAR Arcade, else 2x. The main set of each game only; no save
+  states in split screen
+- **ATV Track, Smashing Drive, Gaelco Football**: the two processors of each board run on two cores of the PS5, and
+  ATV Track no longer spends its time on a linked cabinet's waiting. As ATV Track starts linked it shows "Link
+  Error!!!" for a second: the game does, until its link is up
 - **Left stick as D-pad** (Settings > Controls) is off by default, on a setup made before too; turn it on there if you want
   it. Steering, flying and running with the left stick don't need it
 - **Rolling Extreme**: braking left with L2 no longer smashes right as well

@@ -2292,16 +2292,19 @@ int odin_retro_odinstation_most_linked(const char *path); /* the core: the most 
 
 /* OdinStation: Settings > Display's Internal resolution and 2D pictures, as cores/odin/odin_libretro.cpp reads them
  * (read_look) */
+int odin_retro_odinstation_light_in_corners(const char *path); /* ... whether 3x is light for the GPU for three or four */
 static int odin_linked = 1; /* the machines on the split screen */
+static bool odin_light; /* light_in_corners, of the game starting */
 
 static void apply_odin_options(const Settings *s)
 {
     static const char *const scales[] = {"1", "2", "3", "4"};
     static const char *const flats[] = {"raw", "snap", "native"};
     /* Automatic (0): by the screen's mode, 4x on 4K, 3x on 1440p, 2x below; else Native to 4x (1..4). On a split screen
-     * what each picture's part of it shows: 3x for two on 4K, else 2x */
+     * what each picture's part of it shows: 3x on 4K for two, and for three or four where the PS5 was seen to
+     * have the time, else 2x */
     const int sh = plat_screen_height();
-    const int automatic = odin_linked > 1 ? (sh >= 2160 && odin_linked == 2 ? 3 : 2) : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
+    const int automatic = odin_linked > 1 ? (sh >= 2160 && (odin_linked == 2 || odin_light) ? 3 : 2) : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2;
     const int scale = s->odin_res >= 1 && s->odin_res <= 4 ? s->odin_res : automatic;
     set_option("odin_internal_resolution", scales[scale - 1]);
     set_option("odin_flat_2d", flats[(unsigned)s->odin_flat % 3]);
@@ -4846,6 +4849,7 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         static const char *const linked[] = {"1", "2", "3", "4"};
         const int most = odin_retro_odinstation_most_linked(game_path), players = host_split_players(most);
         odin_linked = players < 1 ? 1 : players > 4 ? 4 : players;
+        odin_light = odin_retro_odinstation_light_in_corners(path) != 0;
         set_option("odin_linked_players", linked[odin_linked - 1]);
         apply_odin_options(settings); /* (the resolution goes by the players) */
         if (most > 1)

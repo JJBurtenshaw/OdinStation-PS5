@@ -1546,6 +1546,13 @@ extern "C" int retro_odinstation_most_linked(const char *path)
 	return path ? static_cast<int>(most_linked(set_of(path))) : 1;
 }
 
+/* Whether the GPU draws three or four of the game's machines well within a frame at 3x: NASCAR Arcade, 3.5 ms at 2x for
+ * four on a PS5. The others with so many haven't been timed there */
+extern "C" int retro_odinstation_light_in_corners(const char *path)
+{
+	return path && set_of(path) == "sgnascar";
+}
+
 /* Whether the running game is linked cabinets on a split screen, which have no save states (the game menu) */
 extern "C" int retro_odinstation_linked(void) { return running && running->board->machines() > 1; }
 
